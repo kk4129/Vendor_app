@@ -81,5 +81,10 @@ class Restaurant(BaseModel):
         comment="Subscription: free, pro, enterprise"
     )
     
+        # Add these relationships to Restaurant model
+    vendors = relationship("Vendor", back_populates="restaurant")
+    inventory_items = relationship("InventoryItem", back_populates="restaurant")
+    waste_logs = relationship("WasteLog", back_populates="restaurant")
+    modifier_groups = relationship("ModifierGroup", back_populates="restaurant")
     def __repr__(self):
         return f"<Restaurant(name={self.name}, city={self.city})>"
