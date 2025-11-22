@@ -7,6 +7,8 @@ from app.api.v1.endpoints import auth
 from app.api.v1.endpoints import restaurants
 from app.api.v1.endpoints import menu
 from app.api.v1.endpoints import orders
+from app.api.v1.endpoints import api_inventory
+from app.api.v1.endpoints import api_modifiers
 
 api_router = APIRouter()
 
@@ -22,6 +24,12 @@ api_router.include_router(menu.router, prefix="/menu", tags=["menu"])
 # Include order endpoints
 api_router.include_router(orders.router, prefix="/orders", tags=["orders"])
 
+# Include inventory endpoints (FIXED)
+api_router.include_router(api_inventory.router, prefix="/inventory", tags=["inventory"])
+
+# Include modifier endpoints (FIXED)
+api_router.include_router(api_modifiers.router, prefix="/modifiers", tags=["modifiers"])
+
 # Status endpoint
 @api_router.get("/status")
 async def api_status():
@@ -32,6 +40,8 @@ async def api_status():
             "auth": "/api/v1/auth (OTP login)",
             "restaurants": "/api/v1/restaurants (CRUD)",
             "menu": "/api/v1/menu (categories & items)",
-            "orders": "/api/v1/orders (POS & order management)"
+            "orders": "/api/v1/orders (POS & order management)",
+            "inventory": "/api/v1/inventory (inventory management)",
+            "modifiers": "/api/v1/modifiers (modifier groups & choices)"
         }
     }

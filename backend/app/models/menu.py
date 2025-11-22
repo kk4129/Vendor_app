@@ -92,6 +92,9 @@ class MenuItem(BaseModel):
         nullable=True,
         comment="Array of add-ons: [{name: 'Extra Cheese', price: 30}]"
     )
-    
+        # Add these relationships to MenuItem model
+    recipes = relationship("Recipe", back_populates="menu_item")
+    modifier_links = relationship("MenuItemModifier", back_populates="menu_item")
+        
     def __repr__(self):
         return f"<MenuItem(name={self.name}, price={self.base_price})>"
