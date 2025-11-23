@@ -86,5 +86,7 @@ class Restaurant(BaseModel):
     inventory_items = relationship("InventoryItem", back_populates="restaurant")
     waste_logs = relationship("WasteLog", back_populates="restaurant")
     modifier_groups = relationship("ModifierGroup", back_populates="restaurant")
+    # Add this with other relationships
+    tables = relationship("Table", back_populates="restaurant")
     def __repr__(self):
         return f"<Restaurant(name={self.name}, city={self.city})>"
