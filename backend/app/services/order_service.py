@@ -1,4 +1,4 @@
-"""
+﻿"""
 Order service.
 Business logic for order management.
 """
@@ -44,10 +44,13 @@ async def create_order(
     # Generate order number
     order_number = generate_order_number()
     
+    # Determine customer_id: Use from request body if provided, otherwise use current_user
+    customer_id = data.customer_id if data.customer_id else (current_user.id if current_user else None)
+    
     # Create order
     order = Order(
         restaurant_id=data.restaurant_id,
-        customer_id=current_user.id if current_user else None,
+        customer_id=customer_id,
         order_number=order_number,
         order_type=data.order_type,
         order_source=data.order_source,

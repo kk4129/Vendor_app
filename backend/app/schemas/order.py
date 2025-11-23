@@ -1,4 +1,4 @@
-"""
+﻿"""
 Order schemas (request/response models).
 """
 
@@ -38,6 +38,7 @@ class OrderItemResponse(BaseModel):
 class OrderCreate(BaseModel):
     """Request body for creating order."""
     restaurant_id: UUID
+    customer_id: Optional[UUID] = None  # ADDED: For loyalty integration
     order_type: str = Field(..., description="dine_in, takeaway, delivery")
     order_source: str = Field(default="pos", description="pos, website, app")
     
