@@ -1,4 +1,4 @@
-"""
+﻿"""
 Order models.
 Orders and order items.
 """
@@ -94,7 +94,20 @@ class Order(BaseModel):
     accepted_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     cancelled_at = Column(DateTime, nullable=True)
+    
+    # ============================================
+    # RELATIONSHIPS
+    # ============================================
     items = relationship("OrderItem", backref="order", lazy="select")
+    
+    loyalty_transaction = relationship(
+        "LoyaltyTransaction",
+        back_populates="order",
+        uselist=False,
+        lazy="joined"
+    )
+    # Access: order.loyalty_transaction (single object, not list)
+    # This links to the points earned/redeemed from this order
     
     def __repr__(self):
         return f"<Order(number={self.order_number}, total={self.total_amount})>"

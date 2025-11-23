@@ -1,4 +1,4 @@
-"""
+﻿"""
 API Router - combines all v1 endpoints.
 """
 
@@ -10,6 +10,7 @@ from app.api.v1.endpoints import orders
 from app.api.v1.endpoints import api_inventory
 from app.api.v1.endpoints import api_modifiers
 from app.api.v1.endpoints import api_table_management
+from app.api.v1.endpoints import loyalty
 
 api_router = APIRouter()
 
@@ -34,6 +35,9 @@ api_router.include_router(api_modifiers.router, prefix="/modifiers", tags=["modi
 # Include table management endpoints
 api_router.include_router(api_table_management.router, prefix="/table-management", tags=["table-management"])
 
+# Include loyalty endpoints
+api_router.include_router(loyalty.router, tags=["loyalty"])
+
 # Status endpoint
 @api_router.get("/status")
 async def api_status():
@@ -47,6 +51,7 @@ async def api_status():
             "orders": "/api/v1/orders (POS & order management)",
             "inventory": "/api/v1/inventory (inventory management)",
             "modifiers": "/api/v1/modifiers (modifier groups & choices)",
-            "table-management": "/api/v1/table-management (tables, sessions, reservations)"
+            "table-management": "/api/v1/table-management (tables, sessions, reservations)",
+            "loyalty": "/api/v1/loyalty (loyalty program)"
         }
     }

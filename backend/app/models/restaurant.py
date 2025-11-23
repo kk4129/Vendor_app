@@ -1,11 +1,12 @@
-"""
+﻿"""
 Restaurant model.
 Stores restaurant business information.
 """
 
 from sqlalchemy import Column, String, Text, Boolean, JSON, ForeignKey
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
+from typing import Optional, Dict, Any
 
 from app.db.base import BaseModel
 
@@ -81,12 +82,77 @@ class Restaurant(BaseModel):
         comment="Subscription: free, pro, enterprise"
     )
     
-        # Add these relationships to Restaurant model
+    # ============================================
+    # LOYALTY PROGRAM FIELDS (NEW)
+    # ============================================
+    loyalty_enabled = Column(Boolean, default=False, nullable=False)
+    # Is loyalty program turned on for this restaurant?
+    
+    loyalty_config = Column(JSONB, nullable=True)
+    # Loyalty configuration (if enabled):
+    # {
+    #   "program_name": "Paradise Rewards",
+    #   "earning_rate_rupees": 100,
+    #   "earning_rate_points": 10,
+    #   "redemption_points": 100,
+    #   "redemption_rupees": 50,
+    #   "min_redemption_points": 100
+    # }
+    
+    # ============================================
+    # RELATIONSHIPS
+    # ============================================
     vendors = relationship("Vendor", back_populates="restaurant")
     inventory_items = relationship("InventoryItem", back_populates="restaurant")
     waste_logs = relationship("WasteLog", back_populates="restaurant")
     modifier_groups = relationship("ModifierGroup", back_populates="restaurant")
-    # Add this with other relationships
     tables = relationship("Table", back_populates="restaurant")
+    
+    loyalty_transactions = relationship(
+        "LoyaltyTransaction",
+        back_populates="restaurant",
+        cascade="all, delete-orphan",
+        lazy="dynamic"
+    )
+    # Access: restaurant.loyalty_transactions.all()
+    
+    # ============================================
+    # LOYALTY HELPER METHODS
+    # ============================================
+    @property
+    def has_loyalty_program(self) -> bool:
+        """Is loyalty program enabled and configured?"""
+        return self.loyalty_enabled and self.loyalty_config is not None
+    
+    def get_loyalty_config(self, key: str, default: Any = None) -> Any:
+        """Get a specific loyalty config value"""
+        if not self.loyalty_config:
+            return default
+        return self.loyalty_config.get(key, default)
+    
+    def calculate_points_earned(self, order_amount: float) -> int:
+        """Calculate points earned for an order amount"""
+        if not self.has_loyalty_program:
+            return 0
+        
+        earning_rupees = self.get_loyalty_config("earning_rate_rupees", 100)
+        earning_points = self.get_loyalty_config("earning_rate_points", 10)
+        
+        # Calculate: (order_amount / earning_rupees) * earning_points
+        points = int((order_amount / earning_rupees) * earning_points)
+        return points
+    
+    def calculate_discount_value(self, points: int) -> float:
+        """Calculate discount value for given points"""
+        if not self.has_loyalty_program:
+            return 0.0
+        
+        redemption_points = self.get_loyalty_config("redemption_points", 100)
+        redemption_rupees = self.get_loyalty_config("redemption_rupees", 50)
+        
+        # Calculate: (points / redemption_points) * redemption_rupees
+        discount = (points / redemption_points) * redemption_rupees
+        return round(discount, 2)
+    
     def __repr__(self):
         return f"<Restaurant(name={self.name}, city={self.city})>"

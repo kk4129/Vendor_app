@@ -1,4 +1,4 @@
-"""
+﻿"""
 Order endpoints.
 Create and manage orders.
 """
@@ -7,15 +7,18 @@ from typing import List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 
 from app.db.session import get_db
 from app.core.dependencies import get_current_user
 from app.models.user import User
+from app.models.restaurant import Restaurant
 from app.schemas.order import (
     OrderCreate,
     OrderResponse,
     OrderStatusUpdate,
 )
+from app.schemas.loyalty import LoyaltyEarnRequest
 from app.services.order_service import (
     create_order,
     get_restaurant_orders,
@@ -23,6 +26,7 @@ from app.services.order_service import (
     update_order_status,
     get_customer_orders,
 )
+from app.api.v1.endpoints.loyalty import award_loyalty_points
 
 
 router = APIRouter()
@@ -39,7 +43,7 @@ async def create_new_order(
     **Authentication optional** - can create guest orders.
     
     Example:
-```json
+`json
     {
       "restaurant_id": "uuid",
       "order_type": "dine_in",
@@ -59,7 +63,7 @@ async def create_new_order(
       "total_amount": 472,
       "payment_method": "cash"
     }
-```
+`
     """
     order = await create_order(data, None, db)
     return order
@@ -136,7 +140,7 @@ async def update_status(
     - accepted
     - preparing
     - ready
-    - completed
+    - completed (triggers loyalty points award)
     - cancelled
     """
     order = await update_order_status(order_id, data.status, current_user, db)
@@ -146,5 +150,33 @@ async def update_status(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found or you don't have permission"
         )
+    
+    # LOYALTY INTEGRATION: Award points when order is completed
+    if data.status == "completed" and order.customer_id:
+        try:
+            # Check if restaurant has loyalty enabled
+            result = await db.execute(
+                select(Restaurant).where(Restaurant.id == order.restaurant_id)
+            )
+            restaurant = result.scalar_one_or_none()
+            
+            if restaurant and restaurant.loyalty_enabled:
+                # Award loyalty points
+                earn_request = LoyaltyEarnRequest(
+                    customer_id=order.customer_id,
+                    restaurant_id=order.restaurant_id,
+                    order_id=order.id,
+                    order_amount=order.total_amount
+                )
+                
+                loyalty_response = await award_loyalty_points(earn_request, db)
+                
+                # Log success (optional)
+                if loyalty_response.success:
+                    print(f"Loyalty: Awarded {loyalty_response.points_earned} points to customer {order.customer_id}")
+        except Exception as e:
+            # Don't fail the order if loyalty fails
+            print(f"Loyalty error: {str(e)}")
+            pass
     
     return order
