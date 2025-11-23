@@ -9,6 +9,7 @@ from app.api.v1.endpoints import menu
 from app.api.v1.endpoints import orders
 from app.api.v1.endpoints import api_inventory
 from app.api.v1.endpoints import api_modifiers
+from app.api.v1.endpoints import api_table_management
 
 api_router = APIRouter()
 
@@ -30,6 +31,9 @@ api_router.include_router(api_inventory.router, prefix="/inventory", tags=["inve
 # Include modifier endpoints (FIXED)
 api_router.include_router(api_modifiers.router, prefix="/modifiers", tags=["modifiers"])
 
+# Include table management endpoints
+api_router.include_router(api_table_management.router, prefix="/table-management", tags=["table-management"])
+
 # Status endpoint
 @api_router.get("/status")
 async def api_status():
@@ -42,6 +46,7 @@ async def api_status():
             "menu": "/api/v1/menu (categories & items)",
             "orders": "/api/v1/orders (POS & order management)",
             "inventory": "/api/v1/inventory (inventory management)",
-            "modifiers": "/api/v1/modifiers (modifier groups & choices)"
+            "modifiers": "/api/v1/modifiers (modifier groups & choices)",
+            "table-management": "/api/v1/table-management (tables, sessions, reservations)"
         }
     }
