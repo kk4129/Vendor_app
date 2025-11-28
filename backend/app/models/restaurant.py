@@ -103,6 +103,12 @@ class Restaurant(BaseModel):
     # RELATIONSHIPS
     # ============================================
     vendors = relationship("Vendor", back_populates="restaurant")
+    customers = relationship(
+        "Customer",
+        back_populates="restaurant",
+        cascade="all, delete-orphan",
+        lazy="dynamic"
+    )
     inventory_items = relationship("InventoryItem", back_populates="restaurant")
     waste_logs = relationship("WasteLog", back_populates="restaurant")
     modifier_groups = relationship("ModifierGroup", back_populates="restaurant")

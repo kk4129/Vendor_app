@@ -86,18 +86,16 @@ async def create_order(
         db.add(order_item)
     
     await db.commit()
-    await db.refresh(order)
     
-    # Load items
+    # ✅ FIX: Load order with items relationship
     result = await db.execute(
         select(Order)
         .options(selectinload(Order.items))
         .where(Order.id == order.id)
     )
-    order = result.scalars().first()
+    order = result.scalar_one()  # ✅ CHANGED from scalars().first()
     
     return order
-
 
 async def get_restaurant_orders(
     restaurant_id: UUID,
