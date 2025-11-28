@@ -57,6 +57,7 @@ async def create_order(
         customer_name=data.customer_name or (current_user.name if current_user else None),
         customer_phone=data.customer_phone or (current_user.phone if current_user else None),
         delivery_address=data.delivery_address,
+        table_id=data.table_id,
         table_number=data.table_number,
         status="pending",
         subtotal=data.subtotal,
