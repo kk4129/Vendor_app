@@ -1,9 +1,9 @@
-﻿"""
+"""
 Order endpoints.
 Create and manage orders.
 """
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,46 +27,82 @@ from app.services.order_service import (
     get_customer_orders,
 )
 from app.api.v1.endpoints.loyalty import award_loyalty_points
-
+from app.schemas.customer import CustomerSync
+from app.api.v1.endpoints.customers import sync_customer_from_order
+from datetime import datetime 
+from app.models.customer import Customer
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+from app.models.order import Order
+from app.models.customer import Customer 
 
 router = APIRouter()
 
-
-@router.post("/", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/", status_code=status.HTTP_201_CREATED)  # ← Remove response_model
 async def create_new_order(
     data: OrderCreate,
     db: AsyncSession = Depends(get_db)
 ):
-    """
-    Create a new order.
+    """Create a new order."""
     
-    **Authentication optional** - can create guest orders.
-    
-    Example:
-`json
-    {
-      "restaurant_id": "uuid",
-      "order_type": "dine_in",
-      "order_source": "pos",
-      "table_number": 5,
-      "items": [
-        {
-          "menu_item_id": "uuid",
-          "item_name": "Chicken Biryani",
-          "quantity": 2,
-          "unit_price": 200,
-          "variant": "Full"
-        }
-      ],
-      "subtotal": 400,
-      "tax_amount": 72,
-      "total_amount": 472,
-      "payment_method": "cash"
-    }
-`
-    """
+    # Create order
     order = await create_order(data, None, db)
-    return order
+    
+    # Sync customer
+    if data.customer_phone:
+        try:
+            sync_data = CustomerSync(
+                restaurant_id=data.restaurant_id,
+                phone=data.customer_phone,
+                name=data.customer_name,
+                email=None,
+                order_type=data.order_type,
+                delivery_address=data.delivery_address if data.order_type == "delivery" else None,
+                order_amount=data.total_amount
+            )
+            
+            sync_response = await sync_customer_from_order(sync_data, db)
+            
+            if sync_response.success and sync_response.customer_id:
+                order.customer_record_id = sync_response.customer_id
+                await db.commit()
+                
+                # Reload order
+                result = await db.execute(
+                    select(Order)
+                    .options(selectinload(Order.items))
+                    .where(Order.id == order.id)
+                )
+                order = result.scalar_one()
+                
+                print(f"✅ Customer synced: {sync_response.message}")
+        
+        except Exception as e:
+            print(f"❌ Customer sync error: {str(e)}")
+            import traceback
+            traceback.print_exc()
+    
+    # ========================================
+    # DEBUG: Return simple dict to see what we have
+    # ========================================
+    return {
+        "success": True,
+        "order_id": str(order.id),
+        "order_number": order.order_number,
+        "customer_record_id": str(order.customer_record_id) if order.customer_record_id else None,
+        "total_amount": float(order.total_amount),
+        "items_count": len(order.items) if order.items else 0,
+        "items": [
+            {
+                "id": str(item.id),
+                "name": item.item_name,
+                "quantity": item.quantity,
+                "variant": item.variant,
+                "customizations": item.customizations
+            }
+            for item in (order.items or [])
+        ]
+    }
 
 
 @router.get("/restaurant/{restaurant_id}", response_model=List[OrderResponse])
@@ -130,19 +166,8 @@ async def update_status(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """
-    Update order status.
+    """Update order status."""
     
-    **Requires authentication** and restaurant ownership.
-    
-    Status values:
-    - pending
-    - accepted
-    - preparing
-    - ready
-    - completed (triggers loyalty points award)
-    - cancelled
-    """
     order = await update_order_status(order_id, data.status, current_user, db)
     
     if not order:
@@ -151,32 +176,78 @@ async def update_status(
             detail="Order not found or you don't have permission"
         )
     
-    # LOYALTY INTEGRATION: Award points when order is completed
-    if data.status == "completed" and order.customer_id:
-        try:
-            # Check if restaurant has loyalty enabled
-            result = await db.execute(
-                select(Restaurant).where(Restaurant.id == order.restaurant_id)
-            )
-            restaurant = result.scalar_one_or_none()
-            
-            if restaurant and restaurant.loyalty_enabled:
-                # Award loyalty points
-                earn_request = LoyaltyEarnRequest(
-                    customer_id=order.customer_id,
-                    restaurant_id=order.restaurant_id,
-                    order_id=order.id,
-                    order_amount=order.total_amount
+    # ========================================
+    # WHEN ORDER COMPLETES
+    # ========================================
+    if data.status == "completed":
+        
+        # ========================================
+        # 1. LOYALTY INTEGRATION
+        # ========================================
+        if order.customer_id:
+            try:
+                result = await db.execute(
+                    select(Restaurant).where(Restaurant.id == order.restaurant_id)
                 )
+                restaurant = result.scalar_one_or_none()
                 
-                loyalty_response = await award_loyalty_points(earn_request, db)
+                if restaurant and restaurant.loyalty_enabled:
+                    earn_request = LoyaltyEarnRequest(
+                        customer_id=order.customer_id,
+                        restaurant_id=order.restaurant_id,
+                        order_id=order.id,
+                        order_amount=order.total_amount
+                    )
+                    
+                    loyalty_response = await award_loyalty_points(earn_request, db)
+                    
+                    if loyalty_response.success:
+                        print(f"✅ Loyalty: Awarded {loyalty_response.points_earned} points")
+            
+            except Exception as e:
+                print(f"❌ Loyalty error: {str(e)}")
+        
+        # ========================================
+        # 2. UPDATE CUSTOMER STATS
+        # ========================================
+        if order.customer_record_id:
+            try:
+                # Get customer record from customers table
+                result = await db.execute(
+                    select(Customer).where(Customer.id == order.customer_record_id)
+                )
+                customer = result.scalar_one_or_none()
                 
-                # Log success (optional)
-                if loyalty_response.success:
-                    print(f"Loyalty: Awarded {loyalty_response.points_earned} points to customer {order.customer_id}")
-        except Exception as e:
-            # Don't fail the order if loyalty fails
-            print(f"Loyalty error: {str(e)}")
-            pass
+                if customer:
+                    # Update favorite items
+                    items = customer.favorite_items or []
+                    
+                    for order_item in order.items:
+                        # Find if item already exists in favorites
+                        existing_item = next(
+                            (item for item in items if item.get('name') == order_item.item_name),
+                            None
+                        )
+                        
+                        if existing_item:
+                            # Increment count
+                            existing_item['count'] = existing_item.get('count', 0) + order_item.quantity
+                        else:
+                            # Add new favorite
+                            items.append({
+                                'name': order_item.item_name,
+                                'count': order_item.quantity,
+                                'first_ordered': datetime.utcnow().isoformat()
+                            })
+                    
+                    # Sort by count (most ordered first)
+                    items.sort(key=lambda x: x.get('count', 0), reverse=True)
+                    customer.favorite_items = items
+                    
+                    await db.commit()
+                    print(f"✅ Customer stats updated for {customer.phone}")
+            
+            except Exception as e:
+                print(f"❌ Customer stats update error: {str(e)}")
     
     return order

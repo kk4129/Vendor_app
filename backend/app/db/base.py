@@ -5,9 +5,11 @@ Base model class with common fields for all models.
 from datetime import datetime
 from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.ext.declarative import declarative_base
 import uuid
 
-from app.db.session import Base
+# Create the Base class
+Base = declarative_base()
 
 
 class BaseModel(Base):
@@ -16,6 +18,8 @@ class BaseModel(Base):
     - id (UUID primary key)
     - created_at (timestamp)
     - updated_at (timestamp)
+    
+    All models should inherit from this class.
     """
     
     __abstract__ = True

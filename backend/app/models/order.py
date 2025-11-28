@@ -26,37 +26,38 @@ class Order(BaseModel):
         index=True,
     )
     
-    # Customer reference (optional - can be guest order)
+    # ============================================
+    # TWO TYPES OF CUSTOMER REFERENCES
+    # ============================================
+    
+    # 1. Auth customer (User) - for loyalty points, login
     customer_id = Column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
+        comment="Links to authenticated user for loyalty"
     )
     
-    # Order number (human-readable)
+    # 2. Restaurant-specific customer record - for restaurant analytics
+    customer_record_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("customers.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Links to restaurant-specific customer record"
+    )
+    
+    # Order details
     order_number = Column(String(50), unique=True, index=True)
+    order_type = Column(String(20), nullable=False, comment="dine_in, takeaway, delivery")
+    order_source = Column(String(20), default="pos", comment="pos, website, app")
     
-    # Order type
-    order_type = Column(
-        String(20),
-        nullable=False,
-        comment="dine_in, takeaway, delivery"
-    )
-    
-    # Order source
-    order_source = Column(
-        String(20),
-        default="pos",
-        comment="pos, website, app"
-    )
-    
-    # Customer details (for guest orders)
+    # Guest customer details (when no customer_id)
     customer_name = Column(String(255), nullable=True)
     customer_phone = Column(String(15), nullable=True)
     delivery_address = Column(Text, nullable=True)
     
-    # Table number (for dine-in)
     table_number = Column(Integer, nullable=True)
     
     # Status
@@ -76,18 +77,9 @@ class Order(BaseModel):
     total_amount = Column(Numeric(10, 2), nullable=False)
     
     # Payment
-    payment_method = Column(
-        String(50),
-        nullable=True,
-        comment="cash, upi, card, online"
-    )
-    payment_status = Column(
-        String(20),
-        default="pending",
-        comment="pending, paid, refunded"
-    )
+    payment_method = Column(String(50), nullable=True, comment="cash, upi, card, online")
+    payment_status = Column(String(20), default="pending", comment="pending, paid, refunded")
     
-    # Special instructions
     special_instructions = Column(Text, nullable=True)
     
     # Timestamps
@@ -98,16 +90,38 @@ class Order(BaseModel):
     # ============================================
     # RELATIONSHIPS
     # ============================================
-    items = relationship("OrderItem", backref="order", lazy="select")
     
+    # Order items
+    items = relationship(
+        "OrderItem",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        lazy="select"
+    )
+    
+    # Auth customer (User) - for loyalty
+    customer = relationship(
+        "User",
+        back_populates="orders",
+        foreign_keys=[customer_id],
+        lazy="joined"
+    )
+    
+    # Restaurant-specific customer record
+    customer_record = relationship(
+        "Customer",
+        back_populates="orders",
+        foreign_keys=[customer_record_id],
+        lazy="joined"
+    )
+    
+    # Loyalty transaction
     loyalty_transaction = relationship(
         "LoyaltyTransaction",
         back_populates="order",
         uselist=False,
         lazy="joined"
     )
-    # Access: order.loyalty_transaction (single object, not list)
-    # This links to the points earned/redeemed from this order
     
     def __repr__(self):
         return f"<Order(number={self.order_number}, total={self.total_amount})>"
@@ -121,7 +135,6 @@ class OrderItem(BaseModel):
     
     __tablename__ = "order_items"
     
-    # Order reference
     order_id = Column(
         UUID(as_uuid=True),
         ForeignKey("orders.id", ondelete="CASCADE"),
@@ -129,28 +142,20 @@ class OrderItem(BaseModel):
         index=True,
     )
     
-    # Menu item reference
     menu_item_id = Column(
         UUID(as_uuid=True),
         ForeignKey("menu_items.id", ondelete="SET NULL"),
         nullable=True,
     )
     
-    # Item details (stored for historical purposes)
     item_name = Column(String(255), nullable=False)
     quantity = Column(Integer, nullable=False)
     unit_price = Column(Numeric(10, 2), nullable=False)
     total_price = Column(Numeric(10, 2), nullable=False)
-    
-    # Variant selected (if any)
     variant = Column(String(100), nullable=True, comment="Half, Full, etc.")
+    customizations = Column(JSON, nullable=True, comment="Customizations and add-ons")
     
-    # Customizations
-    customizations = Column(
-        JSON,
-        nullable=True,
-        comment="Customizations and add-ons"
-    )
+    order = relationship("Order", back_populates="items")
     
     def __repr__(self):
         return f"<OrderItem(name={self.item_name}, qty={self.quantity})>"

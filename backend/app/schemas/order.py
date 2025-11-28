@@ -2,19 +2,20 @@
 Order schemas (request/response models).
 """
 
-from typing import Optional, List
+from typing import Optional, List, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 from uuid import UUID
+from decimal import Decimal
 
 
-# Order Item Schemas
 class OrderItemCreate(BaseModel):
     """Order item in create request."""
-    menu_item_id: UUID
+    menu_item_id: Optional[UUID] = None
     item_name: str
     quantity: int = Field(..., ge=1)
-    unit_price: float
+    unit_price: Decimal
+    total_price: Decimal
     variant: Optional[str] = None
     customizations: Optional[List[str]] = None
 
@@ -25,40 +26,47 @@ class OrderItemResponse(BaseModel):
     menu_item_id: Optional[UUID]
     item_name: str
     quantity: int
-    unit_price: float
-    total_price: float
+    unit_price: Decimal
+    total_price: Decimal
     variant: Optional[str]
-    customizations: Optional[List]
+    customizations: Optional[Any] = None
+    
+    @field_serializer('unit_price', 'total_price')
+    def serialize_decimal(self, value: Decimal) -> str:
+        return str(value) if value else "0.00"
+    
+    @field_serializer('customizations')
+    def serialize_customizations(self, value: Any) -> Optional[List[str]]:
+        if value is None:
+            return None
+        if isinstance(value, list):
+            return value
+        return [str(value)]
     
     class Config:
         from_attributes = True
 
 
-# Order Schemas
 class OrderCreate(BaseModel):
     """Request body for creating order."""
     restaurant_id: UUID
-    customer_id: Optional[UUID] = None  # ADDED: For loyalty integration
+    customer_id: Optional[UUID] = None
     order_type: str = Field(..., description="dine_in, takeaway, delivery")
     order_source: str = Field(default="pos", description="pos, website, app")
     
-    # Customer info (optional for guest orders)
     customer_name: Optional[str] = None
     customer_phone: Optional[str] = None
     delivery_address: Optional[str] = None
     table_number: Optional[int] = None
     
-    # Items
     items: List[OrderItemCreate] = Field(..., min_length=1)
     
-    # Pricing
-    subtotal: float
-    discount_amount: Optional[float] = 0.00
-    delivery_charges: Optional[float] = 0.00
-    tax_amount: Optional[float] = 0.00
-    total_amount: float
+    subtotal: Decimal
+    discount_amount: Decimal = Decimal("0.00")
+    delivery_charges: Decimal = Decimal("0.00")
+    tax_amount: Decimal = Decimal("0.00")
+    total_amount: Decimal
     
-    # Payment
     payment_method: Optional[str] = None
     special_instructions: Optional[str] = None
 
@@ -76,6 +84,7 @@ class OrderResponse(BaseModel):
     id: UUID
     restaurant_id: UUID
     customer_id: Optional[UUID]
+    customer_record_id: Optional[UUID] = None
     order_number: str
     order_type: str
     order_source: str
@@ -84,18 +93,31 @@ class OrderResponse(BaseModel):
     delivery_address: Optional[str]
     table_number: Optional[int]
     status: str
-    subtotal: float
-    discount_amount: float
-    delivery_charges: float
-    tax_amount: float
-    total_amount: float
+    
+    subtotal: Decimal
+    discount_amount: Decimal
+    delivery_charges: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+    
     payment_method: Optional[str]
     payment_status: str
     special_instructions: Optional[str]
+    
     items: List[OrderItemResponse]
+    
     created_at: datetime
-    accepted_at: Optional[datetime]
-    completed_at: Optional[datetime]
+    accepted_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    
+    @field_serializer('subtotal', 'discount_amount', 'delivery_charges', 
+                      'tax_amount', 'total_amount')
+    def serialize_decimal(self, value: Decimal) -> str:
+        return str(value) if value else "0.00"
+    
+    @field_serializer('created_at', 'accepted_at', 'completed_at')
+    def serialize_datetime(self, value: datetime) -> Optional[str]:
+        return value.isoformat() if value else None
     
     class Config:
         from_attributes = True

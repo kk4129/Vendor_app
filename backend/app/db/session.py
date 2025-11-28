@@ -1,45 +1,38 @@
 """
 Database session management.
-Provides async SQLAlchemy engine and session factory.
 """
 
-from typing import AsyncGenerator
-from sqlalchemy.ext.asyncio import (
-    AsyncSession,
-    create_async_engine,
-    async_sessionmaker,
-)
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from app.core.config import settings
 
 # Create async engine
 engine = create_async_engine(
-    settings.DATABASE_URL_ASYNC,
-    echo=settings.DEBUG,
+    settings.DATABASE_URL,
+    echo=True,  # Set to False in production
     future=True,
     pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
 )
 
 # Create async session factory
-AsyncSessionLocal = async_sessionmaker(
+async_session = async_sessionmaker(
     engine,
     class_=AsyncSession,
     expire_on_commit=False,
-    autocommit=False,
     autoflush=False,
 )
 
-# Base class for models
-Base = declarative_base()
 
-
-async def get_db() -> AsyncGenerator[AsyncSession, None]:
+# Dependency for FastAPI
+async def get_db() -> AsyncSession:
     """
-    Dependency to get database session.
+    Database session dependency.
+    
+    Usage:
+        @router.get("/")
+        async def endpoint(db: AsyncSession = Depends(get_db)):
+            ...
     """
-    async with AsyncSessionLocal() as session:
+    async with async_session() as session:
         try:
             yield session
             await session.commit()
