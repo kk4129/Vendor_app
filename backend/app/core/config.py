@@ -26,8 +26,8 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
     
     # Database
-    DATABASE_URL: str = "postgresql+asyncpg://shopinstreet:password@localhost:5432/shopinstreet_dev"
-    SYNC_DATABASE_URL: str = "postgresql://shopinstreet:password@localhost:5432/shopinstreet_dev"
+    DATABASE_URL: str = "postgresql://postgres:123456@localhost:5432/shopinstreet_dev"
+    SYNC_DATABASE_URL: str = "postgresql://postgres:123456@localhost:5432/shopinstreet_dev"
     
     # JWT
     JWT_SECRET_KEY: str = "your-jwt-secret-key"
@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     
     # CORS
-    CORS_ORIGINS: str = "http://localhost:3000"
+    CORS_ORIGINS: str = "http://localhost:8081"
     
     @field_validator("CORS_ORIGINS")
     @classmethod

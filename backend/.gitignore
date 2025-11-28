@@ -33,4 +33,4 @@ alembic/versions/__pycache__/
 Thumbs.db
 
 # Logs
-*.log
+*.log"node_modules/" 

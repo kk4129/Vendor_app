@@ -82,3 +82,53 @@ export interface OrderItem {
   variant: string | null;
   customizations: string[] | null;
 }
+
+// Table Management Types
+export interface Table {
+  id: string;
+  restaurant_id: string;
+  number: string;
+  capacity: number;
+  floor: string;
+  x: number;
+  y: number;
+  status: 'available' | 'occupied' | 'reserved' | 'cleaning' | 'offline';
+  current_bill: number;
+  current_guests: number | null;
+  occupied_since: string | null;
+  is_active: boolean;
+  occupied_duration?: number;
+  needs_attention?: boolean;
+}
+
+export interface TableSession {
+  id: string;
+  restaurant_id: string;
+  table_id: string;
+  seated_at: string;
+  completed_at: string | null;
+  guest_count: number;
+  waiter_id: string | null;
+  total_amount: number;
+  payment_status: 'pending' | 'partial' | 'paid';
+  status: 'active' | 'completed' | 'cancelled';
+  duration_minutes?: number;
+  is_active?: boolean;
+}
+
+export interface Reservation {
+  id: string;
+  restaurant_id: string;
+  table_id: string | null;
+  customer_name: string;
+  customer_phone: string;
+  guest_count: number;
+  reservation_datetime: string;
+  status: 'confirmed' | 'seated' | 'completed' | 'cancelled' | 'no_show';
+  sms_sent: boolean;
+  sms_sent_at: string | null;
+  special_requests: string | null;
+  is_upcoming?: boolean;
+  is_today?: boolean;
+  hours_until_reservation?: number;
+}

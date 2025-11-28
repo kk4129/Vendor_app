@@ -2,13 +2,23 @@
 Database session management.
 """
 
+from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
+from sqlalchemy.orm import declarative_base
 from app.core.config import settings
+
+# Convert sync URL → async URL
+ASYNC_DATABASE_URL = settings.DATABASE_URL.replace(
+    "postgresql://", "postgresql+asyncpg://"
+)
+
+# Base class for models
+Base = declarative_base()
 
 # Create async engine
 engine = create_async_engine(
-    settings.DATABASE_URL,
-    echo=True,  # Set to False in production
+    ASYNC_DATABASE_URL,
+    echo=settings.DEBUG if hasattr(settings, 'DEBUG') else True,
     future=True,
     pool_pre_ping=True,
 )
@@ -23,7 +33,7 @@ async_session = async_sessionmaker(
 
 
 # Dependency for FastAPI
-async def get_db() -> AsyncSession:
+async def get_db() -> AsyncGenerator[AsyncSession, None]:
     """
     Database session dependency.
     
