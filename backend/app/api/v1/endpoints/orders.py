@@ -2,6 +2,7 @@
 Order endpoints.
 Create and manage orders.
 """
+from app.models.table_management import Table
 
 from typing import Any, Dict, List, Optional
 from uuid import UUID
@@ -38,7 +39,7 @@ from app.models.customer import Customer
 
 router = APIRouter()
 
-@router.post("/", status_code=status.HTTP_201_CREATED)  # ← Remove response_model
+@router.post("/", status_code=status.HTTP_201_CREATED)
 async def create_new_order(
     data: OrderCreate,
     db: AsyncSession = Depends(get_db)
@@ -48,7 +49,9 @@ async def create_new_order(
     # Create order
     order = await create_order(data, None, db)
     
-    # Sync customer
+    # ========================================
+    # SYNC CUSTOMER
+    # ========================================
     if data.customer_phone:
         try:
             sync_data = CustomerSync(
@@ -83,7 +86,27 @@ async def create_new_order(
             traceback.print_exc()
     
     # ========================================
-    # DEBUG: Return simple dict to see what we have
+    # UPDATE TABLE STATUS (for dine_in orders)
+    # ========================================
+    if data.order_type == "dine_in" and data.table_id:
+        try:
+            result = await db.execute(
+                select(Table).where(Table.id == data.table_id)
+            )
+            table = result.scalar_one_or_none()
+            
+            if table:
+                table.status = "occupied"
+                table.current_bill = float(data.total_amount)
+                table.occupied_since = datetime.utcnow()
+                await db.commit()
+                print(f"✅ Table {table.number} status updated to occupied")
+        
+        except Exception as e:
+            print(f"❌ Table status update error: {str(e)}")
+    
+    # ========================================
+    # RETURN RESPONSE
     # ========================================
     return {
         "success": True,
@@ -103,7 +126,6 @@ async def create_new_order(
             for item in (order.items or [])
         ]
     }
-
 
 @router.get("/restaurant/{restaurant_id}", response_model=List[OrderResponse])
 async def get_orders_for_restaurant(
@@ -158,7 +180,6 @@ async def get_order(
     
     return order
 
-
 @router.put("/{order_id}/status", response_model=OrderResponse)
 async def update_status(
     order_id: UUID,
@@ -180,6 +201,27 @@ async def update_status(
     # WHEN ORDER COMPLETES
     # ========================================
     if data.status == "completed":
+        
+        # ========================================
+        # 0. UPDATE TABLE STATUS (Make available)
+        # ========================================
+        if order.table_id:
+            try:
+                result = await db.execute(
+                    select(Table).where(Table.id == order.table_id)
+                )
+                table = result.scalar_one_or_none()
+                
+                if table:
+                    table.status = "available"
+                    table.current_bill = 0
+                    table.current_guests = None
+                    table.occupied_since = None
+                    await db.commit()
+                    print(f"✅ Table {table.number} status updated to available")
+            
+            except Exception as e:
+                print(f"❌ Table status update error: {str(e)}")
         
         # ========================================
         # 1. LOYALTY INTEGRATION

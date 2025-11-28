@@ -57,7 +57,12 @@ class OrderCreate(BaseModel):
     customer_name: Optional[str] = None
     customer_phone: Optional[str] = None
     delivery_address: Optional[str] = None
-    table_number: Optional[int] = None
+    
+    # ========================================
+    # TABLE REFERENCE - FIXED
+    # ========================================
+    table_id: Optional[UUID] = None  # Links to tables.id
+    table_number: Optional[str] = None  # "T1", "P1", etc.
     
     items: List[OrderItemCreate] = Field(..., min_length=1)
     
@@ -91,7 +96,13 @@ class OrderResponse(BaseModel):
     customer_name: Optional[str]
     customer_phone: Optional[str]
     delivery_address: Optional[str]
-    table_number: Optional[int]
+    
+    # ========================================
+    # TABLE REFERENCE - FIXED
+    # ========================================
+    table_id: Optional[UUID] = None  # Links to tables.id
+    table_number: Optional[str] = None  # "T1", "P1", etc.
+    
     status: str
     
     subtotal: Decimal

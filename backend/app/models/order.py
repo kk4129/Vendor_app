@@ -58,7 +58,17 @@ class Order(BaseModel):
     customer_phone = Column(String(15), nullable=True)
     delivery_address = Column(Text, nullable=True)
     
-    table_number = Column(Integer, nullable=True)
+    # ============================================
+    # TABLE REFERENCE - FIXED
+    # ============================================
+    table_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("tables.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Links to table for dine-in orders"
+    )
+    table_number = Column(String(20), nullable=True, comment="Table name like T1, P1")
     
     # Status
     status = Column(
@@ -104,7 +114,7 @@ class Order(BaseModel):
         "User",
         back_populates="orders",
         foreign_keys=[customer_id],
-        lazy="joined"
+        lazy="select"
     )
     
     # Restaurant-specific customer record
@@ -112,7 +122,7 @@ class Order(BaseModel):
         "Customer",
         back_populates="orders",
         foreign_keys=[customer_record_id],
-        lazy="joined"
+        lazy="select"
     )
     
     # Loyalty transaction
@@ -120,7 +130,14 @@ class Order(BaseModel):
         "LoyaltyTransaction",
         back_populates="order",
         uselist=False,
-        lazy="joined"
+        lazy="select"
+    )
+    
+    # Table relationship
+    table = relationship(
+        "Table",
+        foreign_keys=[table_id],
+        lazy="select"
     )
     
     def __repr__(self):
