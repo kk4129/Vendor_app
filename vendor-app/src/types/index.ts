@@ -54,12 +54,15 @@ export interface MenuItem {
 export interface Order {
   id: string;
   restaurant_id: string;
+  customer_id: string | null;
+  customer_record_id: string | null;
   order_number: string;
   order_type: 'dine_in' | 'takeaway' | 'delivery';
   order_source: string;
   customer_name: string | null;
   customer_phone: string | null;
-  table_number: number | null;
+  table_id: string | null;
+  table_number: string | null;
   status: 'pending' | 'accepted' | 'preparing' | 'ready' | 'completed' | 'cancelled';
   subtotal: number;
   discount_amount: number;
@@ -68,13 +71,16 @@ export interface Order {
   total_amount: number;
   payment_method: string | null;
   payment_status: string;
+  special_instructions: string | null;
   items: OrderItem[];
   created_at: string;
+  accepted_at: string | null;
+  completed_at: string | null;
 }
 
 export interface OrderItem {
   id: string;
-  menu_item_id: string;
+  menu_item_id: string | null;
   item_name: string;
   quantity: number;
   unit_price: number;

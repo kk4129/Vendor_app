@@ -18,6 +18,7 @@ from app.schemas.order import (
     OrderCreate,
     OrderResponse,
     OrderStatusUpdate,
+    AddItemsToOrder,
 )
 from app.schemas.loyalty import LoyaltyEarnRequest
 from app.services.order_service import (
@@ -26,6 +27,7 @@ from app.services.order_service import (
     get_order_by_id,
     update_order_status,
     get_customer_orders,
+    add_items_to_order,
 )
 from app.api.v1.endpoints.loyalty import award_loyalty_points
 from app.schemas.customer import CustomerSync
@@ -291,5 +293,50 @@ async def update_status(
             
             except Exception as e:
                 print(f"❌ Customer stats update error: {str(e)}")
+    
+    return order
+
+
+@router.post("/{order_id}/add-items", response_model=OrderResponse)
+async def add_items(
+    order_id: UUID,
+    data: AddItemsToOrder,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """Add items to an existing order."""
+    
+    order = await add_items_to_order(order_id, data.items, current_user, db)
+    
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found, you don't have permission, or order is already completed/cancelled"
+        )
+    
+    # Update table current_bill if it's a dine_in order
+    if order.table_id:
+        try:
+            result = await db.execute(
+                select(Table).where(Table.id == order.table_id)
+            )
+            table = result.scalar_one_or_none()
+            
+            if table:
+                # Recalculate total bill from all active orders for this table
+                orders_result = await db.execute(
+                    select(Order)
+                    .where(
+                        Order.table_id == order.table_id,
+                        Order.status.in_(['pending', 'accepted', 'preparing', 'ready'])
+                    )
+                )
+                active_orders = orders_result.scalars().all()
+                total_bill = sum(float(o.total_amount) for o in active_orders)
+                table.current_bill = total_bill
+                await db.commit()
+        
+        except Exception as e:
+            print(f"❌ Table bill update error: {str(e)}")
     
     return order

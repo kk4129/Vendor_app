@@ -46,6 +46,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showClearTableModal, setShowClearTableModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<string>('cash');
   const [loading, setLoading] = useState(true);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -115,7 +116,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
       const tableOrders = allOrders.filter((order: Order) => {
         if (order.order_type !== 'dine_in') return false;
         if (!order.table_number) return false;
-        return order.table_number.toString() === tableNumber;
+        return order.table_number.replace(/[^0-9]/g, '') === tableNumber;
       }).filter((order: Order) => {
         // Only show active orders (not completed or cancelled)
         return !['completed', 'cancelled'].includes(order.status);
@@ -245,6 +246,82 @@ export default function TableOrderScreen({ route, navigation }: any) {
     setShowPaymentModal(true);
   };
 
+  const handleClearTable = async () => {
+    try {
+      console.log('handleClearTable called', { tableId, activeSessionId });
+      setLoading(true);
+      
+      if (!tableId) {
+        console.error('Table ID is missing');
+        showToast('Table ID is missing', 'error');
+        setLoading(false);
+        return;
+      }
+      
+      const hasOrders = existingOrders.length > 0;
+      
+      // Calculate total bill from all orders (if any)
+      const totalBill = existingOrders.reduce(
+        (sum, order) => sum + order.total_amount,
+        0
+      );
+      
+      // Complete the session if it exists
+      if (activeSessionId) {
+        try {
+          console.log('Completing session:', activeSessionId);
+          await tableAPI.completeSession(activeSessionId, {
+            total_amount: totalBill,
+            payment_status: 'paid',
+          });
+          console.log('Session completed successfully');
+        } catch (error) {
+          console.error('Error completing session:', error);
+          // Continue even if session completion fails
+        }
+      }
+      
+      // Mark all orders as completed (if any)
+      if (hasOrders) {
+        console.log('Completing orders:', existingOrders.length);
+        for (const order of existingOrders) {
+          try {
+            await orderAPI.updateOrderStatus(order.id, 'completed');
+            console.log(`Order ${order.id} completed`);
+          } catch (error) {
+            console.error(`Error completing order ${order.id}:`, error);
+            // Continue with other orders even if one fails
+          }
+        }
+      }
+      
+      // Update table status to available
+      // Backend automatically resets: current_bill = 0, current_guests = None, occupied_since = None
+      console.log('Updating table status to available:', tableId);
+      await tableAPI.updateTableStatus(tableId, { status: 'available' });
+      console.log('Table status updated successfully');
+      
+      // All operations completed successfully
+      setLoading(false);
+      
+      // Show success message
+      showToast('Table cleared and ready', 'success');
+      
+      // Navigate back to table layout screen after showing toast
+      setTimeout(() => {
+        console.log('Navigating back to table layout');
+        navigation.goBack();
+      }, 1000);
+    } catch (error: any) {
+      console.error('Clear table error:', error);
+      setLoading(false);
+      showToast(
+        error.response?.data?.detail || 'Failed to clear table',
+        'error'
+      );
+    }
+  };
+
   const processPayment = async () => {
     try {
       if (!restaurantId || !tableData) {
@@ -252,64 +329,76 @@ export default function TableOrderScreen({ route, navigation }: any) {
         return;
       }
 
-      // Ensure table has an active session and is marked as occupied
-      if (!activeSessionId) {
-        try {
-          // Try to load active session
-          await loadActiveSession(restaurantId);
-          
-          // If still no session, start one
-          if (!activeSessionId) {
-            const guestCount = tableData.current_guests || 2;
-            const sessionRes = await tableAPI.startSession({
-              table_id: tableId,
-              guest_count: guestCount,
-            });
-            setActiveSessionId(sessionRes.data.id);
-          }
-        } catch (error) {
-          console.error('Error ensuring session exists:', error);
-          // Continue anyway - order can still be created
-        }
-      }
-      
-      // Ensure table status is occupied
-      if (tableData.status !== 'occupied') {
-        try {
-          await tableAPI.updateTableStatus(tableId, { status: 'occupied' });
-          // Reload table data
-          const tableRes = await tableAPI.getTable(tableId);
-          setTableData(tableRes.data);
-        } catch (error) {
-          console.error('Error updating table status:', error);
-        }
-      }
-
       setLoading(true);
+      
+      // Check if there's an existing active order for this table
+      const existingActiveOrder = existingOrders.find(
+        (order) => order.status !== 'completed' && order.status !== 'cancelled'
+      );
 
-      const orderData = {
-        restaurant_id: restaurantId,
-        order_type: 'dine_in',
-        order_source: 'pos',
-        table_number: parseInt(tableData.number.replace(/[^0-9]/g, '')) || null,
-        items: cart.map((ci) => ({
+      // If there's an existing active order, add items to it instead of creating new order
+      if (existingActiveOrder) {
+        // Add items to existing order
+        const itemsToAdd = cart.map((ci) => ({
           menu_item_id: ci.item.id,
           item_name: ci.item.name,
           quantity: ci.quantity,
           unit_price: ci.price / ci.quantity,
+          total_price: ci.price,
           variant: ci.variant || null,
           customizations: ci.customizations || null,
-        })),
-        subtotal: calculateSubtotal(),
-        discount_amount: 0.0,
-        delivery_charges: 0.0,
-        tax_amount: calculateSubtotal() * 0.18,
-        total_amount: calculateTotal(),
-        payment_method: paymentMethod,
-        special_instructions: null,
-      };
+        }));
+        
+        await orderAPI.addItemsToOrder(existingActiveOrder.id, itemsToAdd);
+      } else {
+        // Create new order only if no active order exists
+        // Ensure table has an active session and is marked as occupied
+        if (!activeSessionId) {
+          try {
+            // Try to load active session
+            await loadActiveSession(restaurantId);
+            
+            // If still no session, start one
+            if (!activeSessionId) {
+              const guestCount = tableData.current_guests || 2;
+              const sessionRes = await tableAPI.startSession({
+                table_id: tableId,
+                guest_count: guestCount,
+              });
+              setActiveSessionId(sessionRes.data.id);
+            }
+          } catch (error) {
+            console.error('Error ensuring session exists:', error);
+            // Continue anyway - order can still be created
+          }
+        }
+        
+        const orderData = {
+          restaurant_id: restaurantId,
+          order_type: 'dine_in',
+          order_source: 'pos',
+          table_id: tableId || null,
+          table_number: tableData.number || null,
+          items: cart.map((ci) => ({
+            menu_item_id: ci.item.id,
+            item_name: ci.item.name,
+            quantity: ci.quantity,
+            unit_price: ci.price / ci.quantity,
+            total_price: ci.price,
+            variant: ci.variant || null,
+            customizations: ci.customizations || null,
+          })),
+          subtotal: calculateSubtotal(),
+          discount_amount: 0.0,
+          delivery_charges: 0.0,
+          tax_amount: calculateSubtotal() * 0.18,
+          total_amount: calculateTotal(),
+          payment_method: paymentMethod,
+          special_instructions: null,
+        };
 
-      await orderAPI.createOrder(orderData);
+        await orderAPI.createOrder(orderData);
+      }
 
       // Reload table data and orders to get updated current_bill and show new order
       if (tableId) {
@@ -324,7 +413,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
           const tableOrders = allOrders.filter((order: Order) => {
             if (order.order_type !== 'dine_in') return false;
             if (!order.table_number) return false;
-            return order.table_number.toString() === tableNumber;
+            return order.table_number?.replace(/[^0-9]/g, '') === tableNumber;
           }).filter((order: Order) => {
             return !['completed', 'cancelled'].includes(order.status);
           });
@@ -334,15 +423,9 @@ export default function TableOrderScreen({ route, navigation }: any) {
             0
           );
           
-          // Ensure table status is occupied
+          // Reload table data to get updated current_bill
           const tableRes = await tableAPI.getTable(tableId);
           let updatedTableData = tableRes.data;
-          
-          if (updatedTableData.status !== 'occupied') {
-            await tableAPI.updateTableStatus(tableId, { status: 'occupied' });
-            const tableRes2 = await tableAPI.getTable(tableId);
-            updatedTableData = tableRes2.data;
-          }
           
           setTableData({
             ...updatedTableData,
@@ -605,70 +688,20 @@ export default function TableOrderScreen({ route, navigation }: any) {
             </Text>
           </TouchableOpacity>
           
-          {/* Clear Table Button - Only show for occupied tables with orders */}
-          {tableData?.status === 'occupied' && existingOrders.length > 0 && (
+          {/* Clear Table Button - Show for occupied tables (with or without orders) */}
+          {tableData?.status === 'occupied' && (
             <TouchableOpacity
-              style={styles.clearTableButton}
-              onPress={async () => {
-                Alert.alert(
-                  'Clear Table',
-                  'Complete payment and clear this table?',
-                  [
-                    { text: 'Cancel', style: 'cancel' },
-                    {
-                      text: 'Clear Table',
-                      onPress: async () => {
-                        try {
-                          setLoading(true);
-                          
-                          // Calculate total bill from all orders
-                          const totalBill = existingOrders.reduce(
-                            (sum, order) => sum + order.total_amount,
-                            0
-                          );
-                          
-                          // Complete the session
-                          if (activeSessionId) {
-                            await tableAPI.completeSession(activeSessionId, {
-                              total_amount: totalBill,
-                              payment_status: 'paid',
-                            });
-                          }
-                          
-                          // Mark all orders as completed
-                          for (const order of existingOrders) {
-                            await orderAPI.updateOrderStatus(order.id, 'completed');
-                          }
-                          
-                          // Update table status to cleaning
-                          await tableAPI.updateTableStatus(tableId, { status: 'cleaning' });
-                          
-                          // After 2 seconds, mark as available
-                          setTimeout(async () => {
-                            await tableAPI.updateTableStatus(tableId, { status: 'available' });
-                            showToast('Table cleared and ready', 'success');
-                            // Navigate back to table layout
-                            setTimeout(() => {
-                              navigation.goBack();
-                            }, 1000);
-                          }, 2000);
-                          
-                          showToast('Table cleared', 'success');
-                        } catch (error: any) {
-                          showToast(
-                            error.response?.data?.detail || 'Failed to clear table',
-                            'error'
-                          );
-                        } finally {
-                          setLoading(false);
-                        }
-                      },
-                    },
-                  ]
-                );
+              style={[styles.clearTableButton, loading && styles.clearTableButtonDisabled]}
+              onPress={() => {
+                if (loading) return;
+                setShowClearTableModal(true);
               }}
+              disabled={loading}
+              activeOpacity={0.7}
             >
-              <Text style={styles.clearTableButtonText}>Clear Table & Pay</Text>
+              <Text style={styles.clearTableButtonText}>
+                {loading ? 'Processing...' : 'Clear Table & Pay'}
+              </Text>
             </TouchableOpacity>
           )}
 
@@ -842,6 +875,46 @@ export default function TableOrderScreen({ route, navigation }: any) {
               >
                 <Text style={styles.modalButtonConfirmText}>
                   {loading ? 'Processing...' : 'Confirm Payment'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Clear Table Confirmation Modal */}
+      <Modal
+        visible={showClearTableModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowClearTableModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Clear Table</Text>
+            <Text style={styles.modalMessage}>
+              {existingOrders.length > 0
+                ? 'Complete payment and clear this table?'
+                : 'Clear this table? (No orders to complete)'}
+            </Text>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.modalButtonCancel]}
+                onPress={() => setShowClearTableModal(false)}
+              >
+                <Text style={styles.modalButtonCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.modalButtonConfirm]}
+                onPress={() => {
+                  setShowClearTableModal(false);
+                  handleClearTable();
+                }}
+                disabled={loading}
+              >
+                <Text style={styles.modalButtonConfirmText}>
+                  {loading ? 'Processing...' : 'Clear Table'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1178,6 +1251,12 @@ const styles = StyleSheet.create({
     color: colors.black,
     marginBottom: spacing.lg,
   },
+  modalMessage: {
+    fontSize: 16,
+    color: colors.black,
+    marginBottom: spacing.lg,
+    textAlign: 'center',
+  },
   paymentOption: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1349,6 +1428,9 @@ const styles = StyleSheet.create({
     borderRadius: borderRadius.md,
     backgroundColor: '#FF9800',
     alignItems: 'center',
+  },
+  clearTableButtonDisabled: {
+    opacity: 0.5,
   },
   clearTableButtonText: {
     fontSize: 16,

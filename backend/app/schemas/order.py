@@ -84,6 +84,11 @@ class OrderStatusUpdate(BaseModel):
     )
 
 
+class AddItemsToOrder(BaseModel):
+    """Add items to existing order."""
+    items: List[OrderItemCreate] = Field(..., min_length=1)
+
+
 class OrderResponse(BaseModel):
     """Order response with items."""
     id: UUID

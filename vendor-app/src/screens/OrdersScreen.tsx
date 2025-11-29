@@ -100,7 +100,7 @@ export default function OrdersScreen({ navigation }: any) {
           const tables = tablesRes.data || [];
           const table = tables.find((t: any) => {
             const tableNum = t.number?.replace(/[^0-9]/g, '');
-            return tableNum === order.table_number?.toString();
+            return tableNum === order.table_number?.replace(/[^0-9]/g, '');
           });
 
           if (table) {
