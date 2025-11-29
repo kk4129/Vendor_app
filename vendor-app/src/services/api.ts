@@ -5,6 +5,7 @@
 import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_CONFIG } from '../config/api';
+import { transformOrder, transformOrders } from '../utils/orderTransform';
 
 // Create axios instance
 const api = axios.create({
@@ -103,17 +104,46 @@ export const menuAPI = {
 
 // Order APIs
 export const orderAPI = {
-  createOrder: (data: any) => 
-    api.post('/orders', data),
+  createOrder: async (data: any) => {
+    const response = await api.post('/orders', data);
+    return response;
+  },
   
-  getRestaurantOrders: (restaurantId: string) => 
-    api.get(`/orders/restaurant/${restaurantId}`),
+  getRestaurantOrders: async (restaurantId: string) => {
+    const response = await api.get(`/orders/restaurant/${restaurantId}`);
+    // Transform backend response to frontend format
+    if (response.data && Array.isArray(response.data)) {
+      response.data = transformOrders(response.data);
+    }
+    return response;
+  },
   
-  getOrderById: (orderId: string) => 
-    api.get(`/orders/${orderId}`),
+  getOrderById: async (orderId: string) => {
+    const response = await api.get(`/orders/${orderId}`);
+    // Transform backend response to frontend format
+    if (response.data) {
+      response.data = transformOrder(response.data);
+    }
+    return response;
+  },
   
-  updateOrderStatus: (orderId: string, status: string) => 
-    api.put(`/orders/${orderId}/status`, { status }),
+  updateOrderStatus: async (orderId: string, status: string) => {
+    const response = await api.put(`/orders/${orderId}/status`, { status });
+    // Transform backend response to frontend format
+    if (response.data) {
+      response.data = transformOrder(response.data);
+    }
+    return response;
+  },
+  
+  addItemsToOrder: async (orderId: string, items: any[]) => {
+    const response = await api.post(`/orders/${orderId}/add-items`, { items });
+    // Transform backend response to frontend format
+    if (response.data) {
+      response.data = transformOrder(response.data);
+    }
+    return response;
+  },
 };
 
 // Inventory APIs

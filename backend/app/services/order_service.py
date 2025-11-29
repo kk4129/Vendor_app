@@ -6,6 +6,7 @@ Business logic for order management.
 from typing import List, Optional
 from uuid import UUID
 from datetime import datetime
+from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -13,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from app.models.order import Order, OrderItem
 from app.models.restaurant import Restaurant
 from app.models.user import User
-from app.schemas.order import OrderCreate
+from app.schemas.order import OrderCreate, OrderItemCreate
 
 
 def generate_order_number() -> str:
@@ -215,3 +216,80 @@ async def get_customer_orders(
         .order_by(Order.created_at.desc())
     )
     return result.scalars().all()
+
+
+async def add_items_to_order(
+    order_id: UUID,
+    items_data: List[OrderItemCreate],
+    owner: User,
+    db: AsyncSession
+) -> Optional[Order]:
+    """
+    Add items to an existing order.
+    
+    Args:
+        order_id: Order UUID
+        items_data: List of OrderItemCreate objects
+        owner: Restaurant owner (to verify ownership)
+        db: Database session
+    
+    Returns:
+        Updated order or None
+    """
+    # Get order
+    order = await get_order_by_id(order_id, db)
+    
+    if not order:
+        return None
+    
+    # Verify ownership
+    result = await db.execute(
+        select(Restaurant).where(
+            Restaurant.id == order.restaurant_id,
+            Restaurant.owner_id == owner.id
+        )
+    )
+    restaurant = result.scalars().first()
+    
+    if not restaurant:
+        return None
+    
+    # Check if order is still active (not completed or cancelled)
+    if order.status in ['completed', 'cancelled']:
+        return None
+    
+    # Calculate new totals
+    new_subtotal = sum(Decimal(str(item.total_price)) for item in items_data)
+    new_tax = new_subtotal * Decimal('0.18')  # 18% GST
+    new_total = new_subtotal + new_tax
+    
+    # Add new items
+    for item_data in items_data:
+        order_item = OrderItem(
+            order_id=order.id,
+            menu_item_id=item_data.menu_item_id,
+            item_name=item_data.item_name,
+            quantity=item_data.quantity,
+            unit_price=item_data.unit_price,
+            total_price=item_data.total_price,
+            variant=item_data.variant,
+            customizations=item_data.customizations,
+        )
+        db.add(order_item)
+    
+    # Update order totals
+    order.subtotal = Decimal(str(order.subtotal)) + new_subtotal
+    order.tax_amount = Decimal(str(order.tax_amount)) + new_tax
+    order.total_amount = Decimal(str(order.total_amount)) + new_total
+    
+    await db.commit()
+    
+    # Reload order with items
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.id == order.id)
+    )
+    order = result.scalar_one()
+    
+    return order

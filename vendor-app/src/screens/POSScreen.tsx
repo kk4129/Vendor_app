@@ -105,7 +105,7 @@ export default function POSScreen({ navigation }: any) {
         (o) =>
           o.order_number.toLowerCase().includes(query) ||
           (o.customer_phone && o.customer_phone.includes(query)) ||
-          (o.table_number && o.table_number.toString().includes(query))
+          (o.table_number && o.table_number.toLowerCase().includes(query))
       );
     }
 
