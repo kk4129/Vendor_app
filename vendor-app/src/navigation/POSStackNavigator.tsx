@@ -7,6 +7,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import TableLayoutScreen from '../screens/TableLayoutScreen';
 import TableOrderScreen from '../screens/TableOrderScreen';
 import NewOrderScreen from '../screens/NewOrderScreen';
+import PaymentScreen from '../screens/PaymentScreen';
 import { colors } from '../styles/theme';
 
 const Stack = createNativeStackNavigator();
@@ -34,6 +35,14 @@ export default function POSStackNavigator() {
         component={NewOrderScreen}
         options={{
           headerShown: false,
+        }}
+      />
+      <Stack.Screen
+        name="Payment"
+        component={PaymentScreen}
+        options={{
+          headerShown: false,
+          presentation: 'fullScreenModal',
         }}
       />
     </Stack.Navigator>

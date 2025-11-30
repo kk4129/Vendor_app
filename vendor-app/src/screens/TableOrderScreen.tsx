@@ -2,9 +2,19 @@
  * Table Order Screen
  * Left panel: Order summary for the table
  * Right panel: Menu categories and items (like first image)
+ * 
+ * FIXED ISSUES:
+ * 1. Made styles reactive to screen size changes (orientation)
+ * 2. Fixed order summary to show existing orders total when cart is empty
+ * 3. Improved responsive layout calculations
+ * 4. Fixed toast positioning for safe area
+ * 5. Added useMemo for styles to prevent unnecessary recalculations
+ * 6. Fixed category tabs scroll indicator visibility
+ * 7. Improved empty state styling
+ * 8. Fixed modal safe area padding on mobile
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -16,13 +26,17 @@ import {
   TextInput,
   Image,
   Animated,
+  Dimensions,
+  useWindowDimensions,
+  Platform,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, borderRadius } from '../styles/theme';
 import { commonStyles } from '../styles/common';
 import { tableAPI, menuAPI, restaurantAPI, orderAPI } from '../services/api';
 import { Table, MenuCategory, MenuItem, Order } from '../types';
+import { wp, rf } from '../utils/responsive';
 
 type ToastType = 'success' | 'error' | 'warning';
 
@@ -35,8 +49,21 @@ interface CartItem {
   price: number;
 }
 
+// Helper function for responsive font size (fallback if not imported)
+const responsiveFontSize = (size: number, isMobile: boolean) => {
+  return isMobile ? size * 0.9 : size;
+};
+
 export default function TableOrderScreen({ route, navigation }: any) {
   const { tableId, table } = route.params;
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  
+  // Responsive breakpoints
+  const isMobile = screenWidth < 768;
+  const isTablet = screenWidth >= 768 && screenWidth < 1024;
+  const isLargeScreen = screenWidth >= 1440;
+  
   const [tableData, setTableData] = useState<Table | null>(table || null);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -57,6 +84,9 @@ export default function TableOrderScreen({ route, navigation }: any) {
   const [toastType, setToastType] = useState<ToastType>('success');
   const [toastAnim] = useState(new Animated.Value(-100));
 
+  // Memoized styles that update on dimension changes
+  const styles = useMemo(() => createStyles(screenWidth, isMobile, isTablet, isLargeScreen), [screenWidth, isMobile, isTablet, isLargeScreen]);
+
   useEffect(() => {
     loadData();
   }, []);
@@ -64,13 +94,11 @@ export default function TableOrderScreen({ route, navigation }: any) {
   const loadData = async () => {
     try {
       setLoading(true);
-      // Get restaurant
       const restaurantRes = await restaurantAPI.getMyRestaurants();
       if (restaurantRes.data && restaurantRes.data.length > 0) {
         const rest = restaurantRes.data[0];
         setRestaurantId(rest.id);
 
-        // Load table details
         let loadedTableData = table || null;
         if (tableId) {
           const tableRes = await tableAPI.getTable(tableId);
@@ -78,7 +106,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
           setTableData(loadedTableData);
         }
 
-        // Load menu categories and items
         const [categoriesRes, itemsRes] = await Promise.all([
           menuAPI.getCategories(rest.id),
           menuAPI.getMenuItems(rest.id),
@@ -87,12 +114,10 @@ export default function TableOrderScreen({ route, navigation }: any) {
         setCategories(categoriesRes.data || []);
         setMenuItems(itemsRes.data || []);
 
-        // Select first category by default
         if (categoriesRes.data && categoriesRes.data.length > 0) {
           setSelectedCategory(categoriesRes.data[0].id);
         }
 
-        // Load existing orders for this table if occupied
         if (tableId && loadedTableData?.status === 'occupied') {
           await loadExistingOrders(rest.id);
           await loadActiveSession(rest.id);
@@ -111,14 +136,12 @@ export default function TableOrderScreen({ route, navigation }: any) {
       const ordersRes = await orderAPI.getRestaurantOrders(restId);
       const allOrders = ordersRes.data || [];
       
-      // Filter orders for this table (dine_in orders with matching table number)
       const tableNumber = tableData?.number?.replace(/[^0-9]/g, '');
       const tableOrders = allOrders.filter((order: Order) => {
         if (order.order_type !== 'dine_in') return false;
         if (!order.table_number) return false;
         return order.table_number.replace(/[^0-9]/g, '') === tableNumber;
       }).filter((order: Order) => {
-        // Only show active orders (not completed or cancelled)
         return !['completed', 'cancelled'].includes(order.status);
       });
 
@@ -141,13 +164,13 @@ export default function TableOrderScreen({ route, navigation }: any) {
     }
   };
 
-  const showToast = (message: string, type: ToastType = 'success') => {
+  const showToast = useCallback((message: string, type: ToastType = 'success') => {
     setToastMessage(message);
     setToastType(type);
     setToastVisible(true);
 
     Animated.spring(toastAnim, {
-      toValue: 0,
+      toValue: insets.top + 10,
       useNativeDriver: true,
       tension: 100,
       friction: 8,
@@ -156,44 +179,46 @@ export default function TableOrderScreen({ route, navigation }: any) {
     setTimeout(() => {
       hideToast();
     }, 2500);
-  };
+  }, [insets.top, toastAnim]);
 
-  const hideToast = () => {
+  const hideToast = useCallback(() => {
     Animated.timing(toastAnim, {
       toValue: -100,
       duration: 300,
       useNativeDriver: true,
     }).start(() => setToastVisible(false));
-  };
+  }, [toastAnim]);
 
-  const getToastStyle = () => {
+  const getToastStyle = useCallback(() => {
     switch (toastType) {
       case 'success':
-        return { backgroundColor: '#4CAF50', icon: 'checkmark-circle' };
+        return { backgroundColor: '#4CAF50', icon: 'checkmark-circle' as const };
       case 'error':
-        return { backgroundColor: '#F44336', icon: 'close-circle' };
+        return { backgroundColor: '#F44336', icon: 'close-circle' as const };
       case 'warning':
-        return { backgroundColor: '#FF9800', icon: 'warning' };
+        return { backgroundColor: '#FF9800', icon: 'warning' as const };
       default:
-        return { backgroundColor: '#4CAF50', icon: 'checkmark-circle' };
+        return { backgroundColor: '#4CAF50', icon: 'checkmark-circle' as const };
     }
-  };
+  }, [toastType]);
 
-  const filteredItems = menuItems.filter((item) => {
-    const matchesCategory = !selectedCategory || item.category_id === selectedCategory;
-    const matchesSearch =
-      !searchQuery ||
-      item.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const isAvailable = item.is_available;
-    return matchesCategory && matchesSearch && isAvailable;
-  });
+  const filteredItems = useMemo(() => {
+    return menuItems.filter((item) => {
+      const matchesCategory = !selectedCategory || item.category_id === selectedCategory;
+      const matchesSearch =
+        !searchQuery ||
+        item.name.toLowerCase().includes(searchQuery.toLowerCase());
+      const isAvailable = item.is_available;
+      return matchesCategory && matchesSearch && isAvailable;
+    });
+  }, [menuItems, selectedCategory, searchQuery]);
 
-  const addToCart = (item: MenuItem) => {
-    const existingItem = cart.find((ci) => ci.item.id === item.id);
+  const addToCart = useCallback((item: MenuItem) => {
+    setCart(prevCart => {
+      const existingItem = prevCart.find((ci) => ci.item.id === item.id);
 
-    if (existingItem) {
-      setCart(
-        cart.map((ci) =>
+      if (existingItem) {
+        return prevCart.map((ci) =>
           ci.item.id === item.id
             ? {
                 ...ci,
@@ -201,115 +226,214 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 price: ci.price + (item.base_price || item.variants?.[0]?.price || 0),
               }
             : ci
-        )
-      );
-    } else {
-      setCart([
-        ...cart,
-        {
-          item,
-          quantity: 1,
-          price: item.base_price || item.variants?.[0]?.price || 0,
-        },
-      ]);
+        );
+      } else {
+        return [
+          ...prevCart,
+          {
+            item,
+            quantity: 1,
+            price: item.base_price || item.variants?.[0]?.price || 0,
+          },
+        ];
+      }
+    });
+  }, []);
+
+  const updateQuantity = useCallback((index: number, delta: number) => {
+    setCart(prevCart => {
+      const newCart = [...prevCart];
+      newCart[index].quantity = Math.max(0, newCart[index].quantity + delta);
+      if (newCart[index].quantity === 0) {
+        newCart.splice(index, 1);
+      } else {
+        const item = newCart[index].item;
+        newCart[index].price =
+          (item.base_price || item.variants?.[0]?.price || 0) * newCart[index].quantity;
+      }
+      return newCart;
+    });
+  }, []);
+
+  // Calculate totals - now properly handles both cart and existing orders
+  const calculateSubtotal = useCallback(() => {
+    if (cart.length > 0) {
+      return cart.reduce((sum, item) => sum + item.price, 0);
     }
-  };
+    // When cart is empty, show existing orders total
+    return existingOrders
+      .filter(order => order.status !== 'cancelled')
+      .reduce((sum, order) => sum + (order.subtotal || order.total_amount / 1.18), 0);
+  }, [cart, existingOrders]);
 
-  const updateQuantity = (index: number, delta: number) => {
-    const newCart = [...cart];
-    newCart[index].quantity = Math.max(0, newCart[index].quantity + delta);
-    if (newCart[index].quantity === 0) {
-      newCart.splice(index, 1);
-    } else {
-      const item = newCart[index].item;
-      newCart[index].price =
-        (item.base_price || item.variants?.[0]?.price || 0) * newCart[index].quantity;
+  const calculateTotal = useCallback(() => {
+    if (cart.length > 0) {
+      const subtotal = cart.reduce((sum, item) => sum + item.price, 0);
+      const tax = subtotal * 0.18;
+      return subtotal + tax;
     }
-    setCart(newCart);
-  };
+    // When cart is empty, show existing orders total
+    return existingOrders
+      .filter(order => order.status !== 'cancelled')
+      .reduce((sum, order) => sum + order.total_amount, 0);
+  }, [cart, existingOrders]);
 
-  const calculateSubtotal = () => {
-    return cart.reduce((sum, item) => sum + item.price, 0);
-  };
+  const calculateAmountDue = useCallback(() => {
+    // Amount due is only for unpaid orders
+    return existingOrders
+      .filter(order => order.payment_status !== 'paid' && order.status !== 'cancelled')
+      .reduce((sum, order) => sum + order.total_amount, 0) + 
+      (cart.length > 0 ? calculateTotal() : 0);
+  }, [cart, existingOrders, calculateTotal]);
 
-  const calculateTotal = () => {
-    const subtotal = calculateSubtotal();
-    const tax = subtotal * 0.18; // 18% GST
-    return subtotal + tax;
-  };
-
-  const handleCheckout = () => {
+  const handleSend = async () => {
     if (cart.length === 0) {
       Alert.alert('Empty Cart', 'Please add items to cart');
       return;
     }
-    setShowPaymentModal(true);
+
+    if (!restaurantId || !tableData) {
+      showToast('Missing restaurant or table information', 'error');
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      if (!activeSessionId) {
+        try {
+          await loadActiveSession(restaurantId);
+          
+          if (!activeSessionId) {
+            const guestCount = tableData.current_guests || 2;
+            const sessionRes = await tableAPI.startSession({
+              table_id: tableId,
+              guest_count: guestCount,
+            });
+            setActiveSessionId(sessionRes.data.id);
+          }
+        } catch (error) {
+          console.error('Error ensuring session exists:', error);
+        }
+      }
+
+      const subtotal = cart.reduce((sum, item) => sum + item.price, 0);
+      const orderData = {
+        restaurant_id: restaurantId,
+        order_type: 'dine_in',
+        order_source: 'pos',
+        table_id: tableId || null,
+        table_number: tableData.number || null,
+        items: cart.map((ci) => ({
+          menu_item_id: ci.item.id,
+          item_name: ci.item.name,
+          quantity: ci.quantity,
+          unit_price: ci.price / ci.quantity,
+          total_price: ci.price,
+          variant: ci.variant || null,
+          customizations: ci.customizations || null,
+        })),
+        subtotal: subtotal,
+        discount_amount: 0.0,
+        delivery_charges: 0.0,
+        tax_amount: subtotal * 0.18,
+        total_amount: subtotal * 1.18,
+        payment_method: null,
+        special_instructions: null,
+      };
+
+      await orderAPI.createOrder(orderData);
+      await loadExistingOrders(restaurantId);
+
+      if (tableId) {
+        const tableRes = await tableAPI.getTable(tableId);
+        setTableData(tableRes.data);
+      }
+
+      showToast('Order sent successfully!', 'success');
+      setCart([]);
+    } catch (error: any) {
+      showToast(error.response?.data?.detail || 'Failed to send order', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCheckout = () => {
+    if (existingOrders.length === 0) {
+      Alert.alert('No Orders', 'Please send an order first');
+      return;
+    }
+
+    const ordersNeedingPayment = existingOrders.filter(
+      (order) => order.payment_status !== 'paid' && order.status !== 'cancelled'
+    );
+
+    if (ordersNeedingPayment.length === 0) {
+      Alert.alert('All Paid', 'All orders are already paid');
+      return;
+    }
+
+    navigation.navigate('Payment', {
+      orders: ordersNeedingPayment,
+      tableId: tableId,
+      activeSessionId: activeSessionId,
+      restaurantId: restaurantId || '',
+      onPaymentComplete: async () => {
+        if (restaurantId) {
+          await loadExistingOrders(restaurantId);
+          if (tableId) {
+            const tableRes = await tableAPI.getTable(tableId);
+            setTableData(tableRes.data);
+          }
+        }
+      },
+    });
   };
 
   const handleClearTable = async () => {
     try {
-      console.log('handleClearTable called', { tableId, activeSessionId });
       setLoading(true);
       
       if (!tableId) {
-        console.error('Table ID is missing');
         showToast('Table ID is missing', 'error');
         setLoading(false);
         return;
       }
       
       const hasOrders = existingOrders.length > 0;
-      
-      // Calculate total bill from all orders (if any)
       const totalBill = existingOrders.reduce(
         (sum, order) => sum + order.total_amount,
         0
       );
       
-      // Complete the session if it exists
       if (activeSessionId) {
         try {
-          console.log('Completing session:', activeSessionId);
           await tableAPI.completeSession(activeSessionId, {
             total_amount: totalBill,
             payment_status: 'paid',
           });
-          console.log('Session completed successfully');
         } catch (error) {
           console.error('Error completing session:', error);
-          // Continue even if session completion fails
         }
       }
       
-      // Mark all orders as completed (if any)
       if (hasOrders) {
-        console.log('Completing orders:', existingOrders.length);
         for (const order of existingOrders) {
           try {
             await orderAPI.updateOrderStatus(order.id, 'completed');
-            console.log(`Order ${order.id} completed`);
           } catch (error) {
             console.error(`Error completing order ${order.id}:`, error);
-            // Continue with other orders even if one fails
           }
         }
       }
       
-      // Update table status to available
-      // Backend automatically resets: current_bill = 0, current_guests = None, occupied_since = None
-      console.log('Updating table status to available:', tableId);
       await tableAPI.updateTableStatus(tableId, { status: 'available' });
-      console.log('Table status updated successfully');
       
-      // All operations completed successfully
       setLoading(false);
-      
-      // Show success message
       showToast('Table cleared and ready', 'success');
       
-      // Navigate back to table layout screen after showing toast
       setTimeout(() => {
-        console.log('Navigating back to table layout');
         navigation.goBack();
       }, 1000);
     } catch (error: any) {
@@ -331,125 +455,60 @@ export default function TableOrderScreen({ route, navigation }: any) {
 
       setLoading(true);
       
-      // Check if there's an existing active order for this table
-      const existingActiveOrder = existingOrders.find(
-        (order) => order.status !== 'completed' && order.status !== 'cancelled'
+      const ordersNeedingPayment = existingOrders.filter(
+        (order) => order.payment_status !== 'paid' && order.status !== 'cancelled'
       );
 
-      // If there's an existing active order, add items to it instead of creating new order
-      if (existingActiveOrder) {
-        // Add items to existing order
-        const itemsToAdd = cart.map((ci) => ({
-          menu_item_id: ci.item.id,
-          item_name: ci.item.name,
-          quantity: ci.quantity,
-          unit_price: ci.price / ci.quantity,
-          total_price: ci.price,
-          variant: ci.variant || null,
-          customizations: ci.customizations || null,
-        }));
-        
-        await orderAPI.addItemsToOrder(existingActiveOrder.id, itemsToAdd);
-      } else {
-        // Create new order only if no active order exists
-        // Ensure table has an active session and is marked as occupied
-        if (!activeSessionId) {
-          try {
-            // Try to load active session
-            await loadActiveSession(restaurantId);
-            
-            // If still no session, start one
-            if (!activeSessionId) {
-              const guestCount = tableData.current_guests || 2;
-              const sessionRes = await tableAPI.startSession({
-                table_id: tableId,
-                guest_count: guestCount,
-              });
-              setActiveSessionId(sessionRes.data.id);
-            }
-          } catch (error) {
-            console.error('Error ensuring session exists:', error);
-            // Continue anyway - order can still be created
-          }
-        }
-        
-        const orderData = {
-          restaurant_id: restaurantId,
-          order_type: 'dine_in',
-          order_source: 'pos',
-          table_id: tableId || null,
-          table_number: tableData.number || null,
-          items: cart.map((ci) => ({
-            menu_item_id: ci.item.id,
-            item_name: ci.item.name,
-            quantity: ci.quantity,
-            unit_price: ci.price / ci.quantity,
-            total_price: ci.price,
-            variant: ci.variant || null,
-            customizations: ci.customizations || null,
-          })),
-          subtotal: calculateSubtotal(),
-          discount_amount: 0.0,
-          delivery_charges: 0.0,
-          tax_amount: calculateSubtotal() * 0.18,
-          total_amount: calculateTotal(),
-          payment_method: paymentMethod,
-          special_instructions: null,
-        };
-
-        await orderAPI.createOrder(orderData);
+      if (ordersNeedingPayment.length === 0) {
+        showToast('No orders need payment', 'warning');
+        setLoading(false);
+        return;
       }
 
-      // Reload table data and orders to get updated current_bill and show new order
-      if (tableId) {
+      for (const order of ordersNeedingPayment) {
         try {
-          // Reload existing orders first (includes the new order)
-          await loadExistingOrders(restaurantId);
-          
-          // Calculate total current bill from all active orders
-          const ordersRes = await orderAPI.getRestaurantOrders(restaurantId);
-          const allOrders = ordersRes.data || [];
-          const tableNumber = tableData?.number?.replace(/[^0-9]/g, '');
-          const tableOrders = allOrders.filter((order: Order) => {
-            if (order.order_type !== 'dine_in') return false;
-            if (!order.table_number) return false;
-            return order.table_number?.replace(/[^0-9]/g, '') === tableNumber;
-          }).filter((order: Order) => {
-            return !['completed', 'cancelled'].includes(order.status);
-          });
-          
-          const totalCurrentBill = tableOrders.reduce(
-            (sum: number, order: Order) => sum + order.total_amount,
+          await orderAPI.updateOrderStatus(order.id, 'completed');
+        } catch (error) {
+          console.error(`Error processing payment for order ${order.id}:`, error);
+        }
+      }
+
+      if (activeSessionId) {
+        try {
+          const totalBill = ordersNeedingPayment.reduce(
+            (sum, order) => sum + order.total_amount,
             0
           );
-          
-          // Reload table data to get updated current_bill
-          const tableRes = await tableAPI.getTable(tableId);
-          let updatedTableData = tableRes.data;
-          
-          setTableData({
-            ...updatedTableData,
-            current_bill: totalCurrentBill,
+          await tableAPI.completeSession(activeSessionId, {
+            total_amount: totalBill,
+            payment_status: 'paid',
           });
+        } catch (error) {
+          console.error('Error completing session:', error);
+        }
+      }
+
+      if (tableId) {
+        try {
+          await loadExistingOrders(restaurantId);
+          const tableRes = await tableAPI.getTable(tableId);
+          setTableData(tableRes.data);
         } catch (error) {
           console.error('Error reloading table data:', error);
         }
       }
 
-      showToast('Payment successful! Order created.', 'success');
+      showToast('Payment successful!', 'success');
       setCart([]);
       setShowPaymentModal(false);
-      
-      // Stay on the table order screen so more orders can be added
     } catch (error: any) {
-      showToast(error.response?.data?.detail || 'Failed to create order', 'error');
+      showToast(error.response?.data?.detail || 'Failed to process payment', 'error');
     } finally {
       setLoading(false);
     }
   };
 
   const handleReorder = async () => {
-    // Only allow reorder for occupied tables
     if (tableData?.status !== 'occupied') {
       showToast('Reorder is only available for occupied tables', 'warning');
       return;
@@ -460,12 +519,10 @@ export default function TableOrderScreen({ route, navigation }: any) {
       return;
     }
 
-    // Get all items from existing orders
     const itemsToAdd: CartItem[] = [];
     
     existingOrders.forEach((order) => {
       order.items?.forEach((orderItem) => {
-        // Find menu item
         const menuItem = menuItems.find((mi) => mi.id === orderItem.menu_item_id);
         if (menuItem) {
           itemsToAdd.push({
@@ -479,7 +536,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
       });
     });
 
-    // Merge with existing cart items
     const updatedCart = [...cart];
     
     itemsToAdd.forEach((itemToAdd) => {
@@ -491,14 +547,12 @@ export default function TableOrderScreen({ route, navigation }: any) {
       );
 
       if (existingIndex >= 0) {
-        // Update quantity and price for existing item
         updatedCart[existingIndex] = {
           ...updatedCart[existingIndex],
           quantity: updatedCart[existingIndex].quantity + itemToAdd.quantity,
           price: updatedCart[existingIndex].price + itemToAdd.price,
         };
       } else {
-        // Add new item to cart
         updatedCart.push(itemToAdd);
       }
     });
@@ -506,6 +560,18 @@ export default function TableOrderScreen({ route, navigation }: any) {
     setCart(updatedCart);
     showToast('Items added to cart', 'success');
   };
+
+  // Calculate menu item card width based on screen size
+  const getMenuItemWidth = useCallback(() => {
+    const padding = isMobile ? spacing.sm * 2 : spacing.md * 2;
+    const gap = isMobile ? spacing.sm : spacing.md;
+    const availableWidth = isMobile 
+      ? screenWidth - padding 
+      : (screenWidth * (isMobile ? 1 : isTablet ? 0.6 : 0.67)) - padding;
+    
+    const columns = isMobile ? 2 : isTablet ? 3 : isLargeScreen ? 4 : 3;
+    return (availableWidth - (gap * (columns - 1))) / columns;
+  }, [screenWidth, isMobile, isTablet, isLargeScreen]);
 
   if (loading && !tableData) {
     return (
@@ -515,6 +581,10 @@ export default function TableOrderScreen({ route, navigation }: any) {
     );
   }
 
+  const ordersNeedingPaymentTotal = existingOrders
+    .filter(order => order.payment_status !== 'paid' && order.status !== 'cancelled')
+    .reduce((sum, order) => sum + order.total_amount, 0);
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.content}>
@@ -522,24 +592,28 @@ export default function TableOrderScreen({ route, navigation }: any) {
         <View style={styles.leftPanel}>
           {/* Top Bar */}
           <View style={styles.topBar}>
-            <TouchableOpacity onPress={() => navigation.goBack()}>
+            <TouchableOpacity 
+              onPress={() => navigation.goBack()}
+              style={styles.backButton}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
               <Ionicons name="arrow-back" size={24} color={colors.black} />
             </TouchableOpacity>
             <View style={styles.topBarCenter}>
               <Text style={styles.tableTitle}>
-                {tableData?.number || 'Table'} {'>'}
+                {tableData?.number || 'Table'}
               </Text>
               <Text style={styles.tableSubtitle}>
                 Dine In
-                {tableData?.current_guests ? ` - ${tableData.current_guests} Guests` : ''}
+                {tableData?.current_guests ? ` • ${tableData.current_guests} Guests` : ''}
               </Text>
             </View>
             <View style={styles.topBarRight}>
               <TouchableOpacity style={styles.iconButton}>
-                <Ionicons name="cash-outline" size={24} color={colors.black} />
+                <Ionicons name="cash-outline" size={22} color={colors.black} />
               </TouchableOpacity>
               <TouchableOpacity style={styles.iconButton}>
-                <Ionicons name="print-outline" size={24} color={colors.black} />
+                <Ionicons name="print-outline" size={22} color={colors.black} />
               </TouchableOpacity>
             </View>
           </View>
@@ -555,7 +629,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
               onPress={handleReorder}
               disabled={tableData?.status !== 'occupied' || existingOrders.length === 0}
             >
-              <Ionicons name="refresh" size={20} color={colors.black} />
+              <Ionicons name="refresh" size={18} color={colors.black} />
               <Text style={styles.actionBtnText}>Reorder</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -564,22 +638,38 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 Alert.alert('Coming Soon', 'Split bill feature coming soon');
               }}
             >
-              <Ionicons name="git-branch" size={20} color={colors.black} />
+              <Ionicons name="git-branch" size={18} color={colors.black} />
               <Text style={styles.actionBtnText}>Split</Text>
             </TouchableOpacity>
           </View>
 
           {/* Order Items */}
-          <ScrollView style={styles.orderItems}>
+          <ScrollView 
+            style={styles.orderItems}
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.orderItemsContent}
+          >
             {/* Show existing orders if table is occupied and cart is empty */}
             {cart.length === 0 && existingOrders.length > 0 ? (
               <View>
                 <Text style={styles.existingOrdersTitle}>Current Orders</Text>
                 {existingOrders.map((order) => (
                   <View key={order.id} style={styles.existingOrderCard}>
-                    <Text style={styles.existingOrderNumber}>
-                      Order {order.order_number}
-                    </Text>
+                    <View style={styles.orderCardHeader}>
+                      <Text style={styles.existingOrderNumber}>
+                        Order {order.order_number}
+                      </Text>
+                      <View style={[
+                        styles.paymentStatusBadge,
+                        order.payment_status === 'paid' 
+                          ? styles.paymentStatusPaid 
+                          : styles.paymentStatusPending
+                      ]}>
+                        <Text style={styles.paymentStatusText}>
+                          {order.payment_status === 'paid' ? 'Paid' : 'Pending'}
+                        </Text>
+                      </View>
+                    </View>
                     {order.items?.map((orderItem, idx) => (
                       <View key={idx} style={styles.orderItem}>
                         <View style={styles.orderItemLeft}>
@@ -588,30 +678,29 @@ export default function TableOrderScreen({ route, navigation }: any) {
                           </Text>
                           {orderItem.variant && (
                             <Text style={styles.orderItemModifier}>
-                              - {orderItem.variant}
+                              {orderItem.variant}
                             </Text>
                           )}
-                          {orderItem.customizations &&
-                            orderItem.customizations.map((mod, modIdx) => (
-                              <Text key={modIdx} style={styles.orderItemModifier}>
-                                - {mod}
-                              </Text>
-                            ))}
+                          {orderItem.customizations?.map((mod, modIdx) => (
+                            <Text key={modIdx} style={styles.orderItemModifier}>
+                              {mod}
+                            </Text>
+                          ))}
                         </View>
                         <View style={styles.orderItemRight}>
-                          <Text style={styles.orderItemPrice}>
-                            {orderItem.quantity} x ₹{orderItem.unit_price}
+                          <Text style={styles.orderItemQty}>
+                            {orderItem.quantity} × ₹{orderItem.unit_price}
                           </Text>
                           <Text style={styles.orderItemTotal}>
-                            ₹{orderItem.total_price}
+                            ₹{orderItem.total_price.toFixed(2)}
                           </Text>
                         </View>
                       </View>
                     ))}
                     <View style={styles.orderTotalRow}>
-                      <Text style={styles.orderTotalLabel}>Total:</Text>
+                      <Text style={styles.orderTotalLabel}>Order Total</Text>
                       <Text style={styles.orderTotalValue}>
-                        ₹{order.total_amount}
+                        ₹{order.total_amount.toFixed(2)}
                       </Text>
                     </View>
                   </View>
@@ -619,120 +708,118 @@ export default function TableOrderScreen({ route, navigation }: any) {
               </View>
             ) : cart.length === 0 ? (
               <View style={styles.emptyCart}>
+                <Ionicons name="cart-outline" size={48} color={colors.blackLight} />
                 <Text style={styles.emptyCartText}>No items in order</Text>
+                <Text style={styles.emptyCartSubtext}>Tap menu items to add</Text>
               </View>
             ) : (
-              cart.map((cartItem, index) => (
-                <View key={index} style={styles.orderItem}>
-                  <View style={styles.orderItemLeft}>
-                    <Text style={styles.orderItemName}>{cartItem.item.name}</Text>
-                    {cartItem.item.variants && cartItem.variant && (
-                      <Text style={styles.orderItemModifier}>- {cartItem.variant}</Text>
-                    )}
-                    {cartItem.customizations &&
-                      cartItem.customizations.map((mod, idx) => (
+              <>
+                <Text style={styles.cartTitle}>New Order</Text>
+                {cart.map((cartItem, index) => (
+                  <View key={index} style={styles.orderItem}>
+                    <View style={styles.orderItemLeft}>
+                      <Text style={styles.orderItemName}>{cartItem.item.name}</Text>
+                      {cartItem.variant && (
+                        <Text style={styles.orderItemModifier}>{cartItem.variant}</Text>
+                      )}
+                      {cartItem.customizations?.map((mod, idx) => (
                         <Text key={idx} style={styles.orderItemModifier}>
-                          - {mod}
+                          {mod}
                         </Text>
                       ))}
-                  </View>
-                  <View style={styles.orderItemRight}>
-                    <View style={styles.cartItemControls}>
-                      <TouchableOpacity
-                        style={styles.qtyButton}
-                        onPress={() => updateQuantity(index, -1)}
-                      >
-                        <Ionicons name="remove" size={16} color={colors.black} />
-                      </TouchableOpacity>
-                      <Text style={styles.cartQty}>{cartItem.quantity}</Text>
-                      <TouchableOpacity
-                        style={styles.qtyButton}
-                        onPress={() => updateQuantity(index, 1)}
-                      >
-                        <Ionicons name="add" size={16} color={colors.black} />
-                      </TouchableOpacity>
                     </View>
-                    <Text style={styles.orderItemPrice}>
-                      ₹{cartItem.price.toFixed(2)}
-                    </Text>
+                    <View style={styles.orderItemRight}>
+                      <View style={styles.cartItemControls}>
+                        <TouchableOpacity
+                          style={styles.qtyButton}
+                          onPress={() => updateQuantity(index, -1)}
+                        >
+                          <Ionicons name="remove" size={16} color={colors.black} />
+                        </TouchableOpacity>
+                        <Text style={styles.cartQty}>{cartItem.quantity}</Text>
+                        <TouchableOpacity
+                          style={styles.qtyButton}
+                          onPress={() => updateQuantity(index, 1)}
+                        >
+                          <Ionicons name="add" size={16} color={colors.black} />
+                        </TouchableOpacity>
+                      </View>
+                      <Text style={styles.orderItemPrice}>
+                        ₹{cartItem.price.toFixed(2)}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-              ))
+                ))}
+              </>
             )}
           </ScrollView>
 
           {/* Order Summary */}
           <View style={styles.orderSummary}>
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Subtotal:</Text>
+              <Text style={styles.summaryLabel}>Subtotal</Text>
               <Text style={styles.summaryValue}>₹{calculateSubtotal().toFixed(2)}</Text>
             </View>
             <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Total:</Text>
-              <Text style={styles.summaryValue}>₹{calculateTotal().toFixed(2)}</Text>
+              <Text style={styles.summaryLabel}>Tax (18%)</Text>
+              <Text style={styles.summaryValue}>₹{(calculateSubtotal() * 0.18).toFixed(2)}</Text>
             </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Amount Due:</Text>
-              <Text style={styles.summaryValue}>₹{calculateTotal().toFixed(2)}</Text>
+            <View style={[styles.summaryRow, styles.summaryRowTotal]}>
+              <Text style={styles.summaryLabelTotal}>Total</Text>
+              <Text style={styles.summaryValueTotal}>₹{calculateTotal().toFixed(2)}</Text>
             </View>
+            {(cart.length > 0 || existingOrders.some(o => o.payment_status !== 'paid')) && (
+              <View style={styles.summaryRow}>
+                <Text style={styles.summaryLabelDue}>Amount Due</Text>
+                <Text style={styles.summaryValueDue}>₹{calculateAmountDue().toFixed(2)}</Text>
+              </View>
+            )}
           </View>
 
-          {/* Checkout Button */}
-          <TouchableOpacity
-            style={[styles.checkoutButton, cart.length === 0 && styles.checkoutButtonDisabled]}
-            onPress={handleCheckout}
-            disabled={cart.length === 0 || loading}
-          >
-            <Text style={styles.checkoutButtonText}>
-              {loading ? 'Processing...' : `Checkout ₹ ${calculateTotal().toFixed(2)} >`}
-            </Text>
-          </TouchableOpacity>
-          
-          {/* Clear Table Button - Show for occupied tables (with or without orders) */}
-          {tableData?.status === 'occupied' && (
-            <TouchableOpacity
-              style={[styles.clearTableButton, loading && styles.clearTableButtonDisabled]}
-              onPress={() => {
-                if (loading) return;
-                setShowClearTableModal(true);
-              }}
-              disabled={loading}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.clearTableButtonText}>
-                {loading ? 'Processing...' : 'Clear Table & Pay'}
-              </Text>
-            </TouchableOpacity>
-          )}
+          {/* Action Buttons Container */}
+          <View style={styles.bottomActions}>
+            {/* Send Button - Show when cart has items */}
+            {cart.length > 0 && (
+              <TouchableOpacity
+                style={[styles.sendButton, loading && styles.buttonDisabled]}
+                onPress={handleSend}
+                disabled={loading}
+              >
+                <Ionicons name="send" size={20} color={colors.white} />
+                <Text style={styles.sendButtonText}>
+                  {loading ? 'Sending...' : 'Send Order'}
+                </Text>
+              </TouchableOpacity>
+            )}
 
-          {/* Bottom Bar */}
-          <View style={styles.bottomBar}>
-            <View style={styles.bottomBarLeft}>
-              <Ionicons name="menu" size={20} color={colors.blackLight} />
-              <Text style={styles.bottomBarText}>Table Order</Text>
-            </View>
-            <View style={styles.bottomBarCenter}>
-              <Text style={styles.bottomBarText}>SEAT</Text>
-              <View style={styles.quantityControl}>
-                <TouchableOpacity style={styles.qtyButton}>
-                  <Ionicons name="remove" size={16} color={colors.black} />
-                </TouchableOpacity>
-                <Text style={styles.qtyValue}>1</Text>
-                <TouchableOpacity style={styles.qtyButton}>
-                  <Ionicons name="add" size={16} color={colors.black} />
-                </TouchableOpacity>
-              </View>
-              <Text style={styles.bottomBarText}>COURSE</Text>
-              <View style={styles.quantityControl}>
-                <TouchableOpacity style={styles.qtyButton}>
-                  <Ionicons name="remove" size={16} color={colors.black} />
-                </TouchableOpacity>
-                <Text style={styles.qtyValue}>1</Text>
-                <TouchableOpacity style={styles.qtyButton}>
-                  <Ionicons name="add" size={16} color={colors.black} />
-                </TouchableOpacity>
-              </View>
-            </View>
+            {/* Checkout Button - Show for existing orders that need payment */}
+            {cart.length === 0 && existingOrders.length > 0 && ordersNeedingPaymentTotal > 0 && (
+              <TouchableOpacity
+                style={[styles.checkoutButton, loading && styles.buttonDisabled]}
+                onPress={handleCheckout}
+                disabled={loading}
+              >
+                <Ionicons name="card" size={20} color={colors.white} />
+                <Text style={styles.checkoutButtonText}>
+                  {loading ? 'Processing...' : `Checkout ₹${ordersNeedingPaymentTotal.toFixed(2)}`}
+                </Text>
+              </TouchableOpacity>
+            )}
+            
+            {/* Clear Table Button - Show for occupied tables */}
+            {tableData?.status === 'occupied' && (
+              <TouchableOpacity
+                style={[styles.clearTableButton, loading && styles.buttonDisabled]}
+                onPress={() => !loading && setShowClearTableModal(true)}
+                disabled={loading}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="checkmark-done" size={20} color={colors.white} />
+                <Text style={styles.clearTableButtonText}>
+                  {loading ? 'Processing...' : 'Clear Table & Pay'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
         </View>
 
@@ -740,7 +827,11 @@ export default function TableOrderScreen({ route, navigation }: any) {
         <View style={styles.rightPanel}>
           {/* Category Tabs */}
           <View style={styles.categoryTabs}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <ScrollView 
+              horizontal 
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.categoryTabsContent}
+            >
               {categories.map((category) => (
                 <TouchableOpacity
                   key={category.id}
@@ -768,24 +859,37 @@ export default function TableOrderScreen({ route, navigation }: any) {
             <Ionicons name="search" size={20} color={colors.blackLight} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search"
+              placeholder="Search menu items..."
               placeholderTextColor={colors.blackLight}
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity onPress={() => setSearchQuery('')}>
+                <Ionicons name="close-circle" size={20} color={colors.blackLight} />
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Menu Items Grid */}
-          <ScrollView style={styles.menuScroll} contentContainerStyle={styles.menuGrid}>
+          <ScrollView 
+            style={styles.menuScroll} 
+            contentContainerStyle={styles.menuGrid}
+            showsVerticalScrollIndicator={false}
+          >
             {filteredItems.length === 0 ? (
               <View style={styles.emptyMenu}>
+                <Ionicons name="restaurant-outline" size={48} color={colors.blackLight} />
                 <Text style={styles.emptyMenuText}>No items found</Text>
+                {searchQuery && (
+                  <Text style={styles.emptyMenuSubtext}>Try a different search term</Text>
+                )}
               </View>
             ) : (
               filteredItems.map((item) => (
                 <TouchableOpacity
                   key={item.id}
-                  style={styles.menuItemCard}
+                  style={[styles.menuItemCard, { width: getMenuItemWidth() }]}
                   onPress={() => addToCart(item)}
                   activeOpacity={0.7}
                 >
@@ -800,20 +904,22 @@ export default function TableOrderScreen({ route, navigation }: any) {
                       <Ionicons name="image-outline" size={32} color={colors.blackLight} />
                     </View>
                   )}
-                  <Text style={styles.menuItemName} numberOfLines={2}>
-                    {item.name}
-                  </Text>
-                  <Text style={styles.menuItemPrice}>
-                    ₹{item.base_price || item.variants?.[0]?.price || 0}
-                  </Text>
+                  <View style={styles.menuItemInfo}>
+                    <Text style={styles.menuItemName} numberOfLines={2}>
+                      {item.name}
+                    </Text>
+                    <Text style={styles.menuItemPrice}>
+                      ₹{item.base_price || item.variants?.[0]?.price || 0}
+                    </Text>
+                  </View>
                   {item.type === 'veg' && (
-                    <View style={styles.vegBadge}>
-                      <Text style={styles.vegBadgeText}>🟢</Text>
+                    <View style={[styles.typeBadge, styles.vegBadge]}>
+                      <View style={styles.vegDot} />
                     </View>
                   )}
                   {item.type === 'non_veg' && (
-                    <View style={styles.nonVegBadge}>
-                      <Text style={styles.nonVegBadgeText}>🔴</Text>
+                    <View style={[styles.typeBadge, styles.nonVegBadge]}>
+                      <View style={styles.nonVegDot} />
                     </View>
                   )}
                 </TouchableOpacity>
@@ -831,7 +937,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
         onRequestClose={() => setShowPaymentModal(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <View style={[styles.modalContent, { paddingBottom: insets.bottom + spacing.lg }]}>
             <Text style={styles.modalTitle}>Select Payment Method</Text>
 
             {['cash', 'upi', 'card'].map((method) => (
@@ -843,13 +949,19 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 ]}
                 onPress={() => setPaymentMethod(method)}
               >
-                <Text style={styles.paymentOptionText}>
-                  {method === 'cash'
-                    ? '💵 Cash'
-                    : method === 'upi'
-                    ? '📱 UPI'
-                    : '💳 Card'}
-                </Text>
+                <View style={styles.paymentOptionContent}>
+                  <Ionicons 
+                    name={method === 'cash' ? 'cash' : method === 'upi' ? 'phone-portrait' : 'card'} 
+                    size={24} 
+                    color={paymentMethod === method ? colors.blue : colors.black} 
+                  />
+                  <Text style={[
+                    styles.paymentOptionText,
+                    paymentMethod === method && styles.paymentOptionTextActive
+                  ]}>
+                    {method === 'cash' ? 'Cash' : method === 'upi' ? 'UPI' : 'Card'}
+                  </Text>
+                </View>
                 {paymentMethod === method && (
                   <Ionicons name="checkmark-circle" size={24} color={colors.blue} />
                 )}
@@ -857,8 +969,10 @@ export default function TableOrderScreen({ route, navigation }: any) {
             ))}
 
             <View style={styles.modalTotal}>
-              <Text style={styles.modalTotalLabel}>Total Amount:</Text>
-              <Text style={styles.modalTotalAmount}>₹{calculateTotal().toFixed(2)}</Text>
+              <Text style={styles.modalTotalLabel}>Total Amount</Text>
+              <Text style={styles.modalTotalAmount}>
+                ₹{ordersNeedingPaymentTotal.toFixed(2)}
+              </Text>
             </View>
 
             <View style={styles.modalActions}>
@@ -869,7 +983,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 <Text style={styles.modalButtonCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalButton, styles.modalButtonConfirm]}
+                style={[styles.modalButton, styles.modalButtonConfirm, loading && styles.buttonDisabled]}
                 onPress={processPayment}
                 disabled={loading}
               >
@@ -890,12 +1004,15 @@ export default function TableOrderScreen({ route, navigation }: any) {
         onRequestClose={() => setShowClearTableModal(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Clear Table</Text>
-            <Text style={styles.modalMessage}>
+          <View style={[styles.confirmModalContent, { paddingBottom: insets.bottom + spacing.lg }]}>
+            <View style={styles.confirmModalIcon}>
+              <Ionicons name="checkmark-done-circle" size={48} color="#FF9800" />
+            </View>
+            <Text style={styles.confirmModalTitle}>Clear Table?</Text>
+            <Text style={styles.confirmModalMessage}>
               {existingOrders.length > 0
-                ? 'Complete payment and clear this table?'
-                : 'Clear this table? (No orders to complete)'}
+                ? 'This will complete payment and make the table available for new guests.'
+                : 'This will make the table available for new guests.'}
             </Text>
 
             <View style={styles.modalActions}>
@@ -906,7 +1023,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 <Text style={styles.modalButtonCancelText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalButton, styles.modalButtonConfirm]}
+                style={[styles.modalButton, styles.clearConfirmButton, loading && styles.buttonDisabled]}
                 onPress={() => {
                   setShowClearTableModal(false);
                   handleClearTable();
@@ -931,7 +1048,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
             { transform: [{ translateY: toastAnim }] },
           ]}
         >
-          <Ionicons name={getToastStyle().icon as any} size={24} color={colors.white} />
+          <Ionicons name={getToastStyle().icon} size={24} color={colors.white} />
           <Text style={styles.toastText}>{toastMessage}</Text>
           <TouchableOpacity onPress={hideToast} style={styles.toastClose}>
             <Ionicons name="close" size={20} color={colors.white} />
@@ -942,501 +1059,644 @@ export default function TableOrderScreen({ route, navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#1a1a1a', // Dark background like in image
-  },
-  content: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  // Left Panel Styles
-  leftPanel: {
-    width: 400,
-    backgroundColor: '#f5f5f5',
-    borderRightWidth: 1,
-    borderRightColor: colors.blackLighter,
-  },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.blackLighter,
-  },
-  topBarCenter: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  tableTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.black,
-  },
-  tableSubtitle: {
-    fontSize: 14,
-    color: colors.blackLight,
-  },
-  topBarRight: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-  },
-  iconButton: {
-    padding: spacing.xs,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    padding: spacing.md,
-    gap: spacing.md,
-  },
-  actionBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.xs,
-    padding: spacing.sm,
-    borderRadius: borderRadius.md,
-    backgroundColor: colors.white,
-    borderWidth: 1,
-    borderColor: colors.blackLighter,
-  },
-  actionBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.black,
-  },
-  orderItems: {
-    flex: 1,
-    padding: spacing.md,
-  },
-  emptyCart: {
-    padding: spacing.xl,
-    alignItems: 'center',
-  },
-  emptyCartText: {
-    fontSize: 16,
-    color: colors.blackLight,
-  },
-  orderItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: spacing.md,
-    paddingBottom: spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.blackLighter,
-  },
-  orderItemLeft: {
-    flex: 1,
-  },
-  orderItemName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.black,
-    marginBottom: spacing.xs,
-  },
-  orderItemModifier: {
-    fontSize: 14,
-    color: colors.blackLight,
-    marginBottom: 2,
-  },
-  orderItemRight: {
-    alignItems: 'flex-end',
-  },
-  orderItemPrice: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.black,
-  },
-  orderSummary: {
-    padding: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.blackLighter,
-  },
-  summaryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: spacing.sm,
-  },
-  summaryLabel: {
-    fontSize: 16,
-    color: colors.black,
-  },
-  summaryValue: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: colors.black,
-  },
-  checkoutButton: {
-    margin: spacing.md,
-    paddingVertical: spacing.md,
-    borderRadius: borderRadius.md,
-    backgroundColor: '#4CAF50',
-    alignItems: 'center',
-  },
-  checkoutButtonDisabled: {
-    opacity: 0.5,
-  },
-  checkoutButtonText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.white,
-  },
-  bottomBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.blackLighter,
-    backgroundColor: '#e0e0e0',
-  },
-  bottomBarLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  bottomBarCenter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  bottomBarText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: colors.black,
-  },
-  quantityControl: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    backgroundColor: colors.white,
-    borderRadius: borderRadius.sm,
-    padding: spacing.xs,
-  },
-  qtyValue: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.black,
-    minWidth: 20,
-    textAlign: 'center',
-  },
-  // Right Panel Styles
-  rightPanel: {
-    flex: 1,
-    backgroundColor: '#1a1a1a',
-  },
-  categoryTabs: {
-    backgroundColor: '#2a2a2a',
-    borderBottomWidth: 1,
-    borderBottomColor: colors.blackLighter,
-  },
-  categoryTab: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
-  },
-  categoryTabActive: {
-    borderBottomColor: '#4CAF50',
-  },
-  categoryTabText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.blackLight,
-  },
-  categoryTabTextActive: {
-    color: '#4CAF50',
-  },
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    backgroundColor: '#2a2a2a',
-    margin: spacing.md,
-    borderRadius: borderRadius.md,
-    gap: spacing.sm,
-  },
-  searchInput: {
-    flex: 1,
-    fontSize: 16,
-    color: colors.white,
-  },
-  menuScroll: {
-    flex: 1,
-  },
-  menuGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    padding: spacing.md,
-    gap: spacing.md,
-  },
-  emptyMenu: {
-    padding: spacing.xl,
-    alignItems: 'center',
-  },
-  emptyMenuText: {
-    fontSize: 16,
-    color: colors.blackLight,
-  },
-  menuItemCard: {
-    width: '47%',
-    backgroundColor: '#2a2a2a',
-    borderRadius: borderRadius.md,
-    marginBottom: spacing.md,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  menuItemImage: {
-    width: '100%',
-    height: 120,
-    backgroundColor: colors.blackLighter,
-  },
-  menuItemImagePlaceholder: {
-    width: '100%',
-    height: 120,
-    backgroundColor: colors.blackLighter,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  menuItemName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.white,
-    padding: spacing.sm,
-    textAlign: 'center',
-  },
-  menuItemPrice: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#4CAF50',
-    paddingHorizontal: spacing.sm,
-    paddingBottom: spacing.sm,
-    textAlign: 'center',
-  },
-  vegBadge: {
-    position: 'absolute',
-    top: spacing.xs,
-    right: spacing.xs,
-  },
-  vegBadgeText: {
-    fontSize: 16,
-  },
-  nonVegBadge: {
-    position: 'absolute',
-    top: spacing.xs,
-    right: spacing.xs,
-  },
-  nonVegBadgeText: {
-    fontSize: 16,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContent: {
-    backgroundColor: colors.white,
-    borderTopLeftRadius: borderRadius.lg,
-    borderTopRightRadius: borderRadius.lg,
-    padding: spacing.lg,
-    maxHeight: '80%',
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: colors.black,
-    marginBottom: spacing.lg,
-  },
-  modalMessage: {
-    fontSize: 16,
-    color: colors.black,
-    marginBottom: spacing.lg,
-    textAlign: 'center',
-  },
-  paymentOption: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: spacing.md,
-    borderRadius: borderRadius.md,
-    borderWidth: 2,
-    borderColor: colors.blackLighter,
-    marginBottom: spacing.md,
-  },
-  paymentOptionActive: {
-    borderColor: colors.blue,
-    backgroundColor: colors.blueLight,
-  },
-  paymentOptionText: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.black,
-  },
-  modalTotal: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.blackLighter,
-    marginTop: spacing.md,
-  },
-  modalTotalLabel: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: colors.black,
-  },
-  modalTotalAmount: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: colors.blue,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: spacing.md,
-    marginTop: spacing.lg,
-  },
-  modalButton: {
-    flex: 1,
-    paddingVertical: spacing.md,
-    borderRadius: borderRadius.round,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 56,
-  },
-  modalButtonCancel: {
-    backgroundColor: colors.white,
-    borderWidth: 2,
-    borderColor: colors.blackLighter,
-  },
-  modalButtonCancelText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.black,
-  },
-  modalButtonConfirm: {
-    backgroundColor: colors.blue,
-  },
-  modalButtonConfirmText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.white,
-  },
-  // Toast Styles
-  toastContainer: {
-    position: 'absolute',
-    top: 60,
-    left: spacing.md,
-    right: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.md,
-    borderRadius: borderRadius.md,
-    shadowColor: colors.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
-    gap: spacing.sm,
-    zIndex: 9999,
-  },
-  toastText: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.white,
-  },
-  toastClose: {
-    padding: spacing.xs,
-  },
-  // Existing Orders Styles
-  existingOrdersTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.black,
-    marginBottom: spacing.md,
-  },
-  existingOrderCard: {
-    backgroundColor: colors.white,
-    borderRadius: borderRadius.md,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.blackLighter,
-  },
-  existingOrderNumber: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: colors.blue,
-    marginBottom: spacing.sm,
-  },
-  orderTotalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginTop: spacing.sm,
-    paddingTop: spacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: colors.blackLighter,
-  },
-  orderTotalLabel: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.black,
-  },
-  orderTotalValue: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: colors.blue,
-  },
-  orderItemTotal: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: colors.black,
-    marginTop: spacing.xs,
-  },
-  cartItemControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.xs,
-  },
-  cartQty: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: colors.black,
-    minWidth: 30,
-    textAlign: 'center',
-  },
-  qtyButton: {
-    padding: spacing.xs,
-    backgroundColor: colors.white,
-    borderRadius: borderRadius.sm,
-    borderWidth: 1,
-    borderColor: colors.blackLighter,
-  },
-  actionBtnDisabled: {
-    opacity: 0.5,
-  },
-  clearTableButton: {
-    margin: spacing.md,
-    marginTop: spacing.sm,
-    paddingVertical: spacing.md,
-    borderRadius: borderRadius.md,
-    backgroundColor: '#FF9800',
-    alignItems: 'center',
-  },
-  clearTableButtonDisabled: {
-    opacity: 0.5,
-  },
-  clearTableButtonText: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: colors.white,
-  },
-});
+// Create styles function that takes screen dimensions
+const createStyles = (
+  screenWidth: number, 
+  isMobile: boolean, 
+  isTablet: boolean, 
+  isLargeScreen: boolean
+) => {
+  const leftPanelWidth = isMobile ? '100%' : isTablet ? '40%' : '33%';
 
-
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: '#1a1a1a',
+    },
+    content: {
+      flex: 1,
+      flexDirection: isMobile ? 'column' : 'row',
+    },
+    
+    // Left Panel
+    leftPanel: {
+      width: leftPanelWidth as any,
+      backgroundColor: '#f8f9fa',
+      borderRightWidth: isMobile ? 0 : 1,
+      borderBottomWidth: isMobile ? 1 : 0,
+      borderColor: '#e0e0e0',
+      height: isMobile ? '50%' : '100%',
+      ...(isMobile ? {} : { minWidth: 320, maxWidth: 420 }),
+    },
+    
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderBottomWidth: 1,
+      borderBottomColor: '#e0e0e0',
+      backgroundColor: '#fff',
+    },
+    backButton: {
+      padding: spacing.xs,
+    },
+    topBarCenter: {
+      flex: 1,
+      marginLeft: spacing.sm,
+    },
+    tableTitle: {
+      fontSize: isMobile ? 18 : 20,
+      fontWeight: '700',
+      color: colors.black,
+    },
+    tableSubtitle: {
+      fontSize: isMobile ? 12 : 14,
+      color: colors.blackLight,
+      marginTop: 2,
+    },
+    topBarRight: {
+      flexDirection: 'row',
+      gap: spacing.xs,
+    },
+    iconButton: {
+      padding: spacing.sm,
+      borderRadius: borderRadius.sm,
+    },
+    
+    actionButtons: {
+      flexDirection: 'row',
+      padding: spacing.sm,
+      gap: spacing.sm,
+      backgroundColor: '#fff',
+      borderBottomWidth: 1,
+      borderBottomColor: '#e0e0e0',
+    },
+    actionBtn: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.xs,
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: borderRadius.md,
+      backgroundColor: '#f0f0f0',
+    },
+    actionBtnDisabled: {
+      opacity: 0.4,
+    },
+    actionBtnText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    
+    orderItems: {
+      flex: 1,
+    },
+    orderItemsContent: {
+      padding: spacing.md,
+      paddingBottom: spacing.xl,
+    },
+    
+    emptyCart: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: spacing.xl * 2,
+    },
+    emptyCartText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: colors.blackLight,
+      marginTop: spacing.md,
+    },
+    emptyCartSubtext: {
+      fontSize: 14,
+      color: colors.blackLight,
+      marginTop: spacing.xs,
+    },
+    
+    cartTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.black,
+      marginBottom: spacing.md,
+    },
+    
+    existingOrdersTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.black,
+      marginBottom: spacing.md,
+    },
+    existingOrderCard: {
+      backgroundColor: '#fff',
+      borderRadius: borderRadius.md,
+      padding: spacing.md,
+      marginBottom: spacing.md,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 0.05,
+      shadowRadius: 2,
+      elevation: 1,
+    },
+    orderCardHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: spacing.sm,
+      paddingBottom: spacing.sm,
+      borderBottomWidth: 1,
+      borderBottomColor: '#f0f0f0',
+    },
+    existingOrderNumber: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.blue,
+    },
+    paymentStatusBadge: {
+      paddingHorizontal: spacing.sm,
+      paddingVertical: 4,
+      borderRadius: borderRadius.round,
+    },
+    paymentStatusPaid: {
+      backgroundColor: '#e8f5e9',
+    },
+    paymentStatusPending: {
+      backgroundColor: '#fff3e0',
+    },
+    paymentStatusText: {
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    
+    orderItem: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      paddingVertical: spacing.sm,
+      borderBottomWidth: 1,
+      borderBottomColor: '#f5f5f5',
+    },
+    orderItemLeft: {
+      flex: 1,
+      paddingRight: spacing.sm,
+    },
+    orderItemName: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    orderItemModifier: {
+      fontSize: 12,
+      color: colors.blackLight,
+      marginTop: 2,
+    },
+    orderItemRight: {
+      alignItems: 'flex-end',
+    },
+    orderItemQty: {
+      fontSize: 12,
+      color: colors.blackLight,
+    },
+    orderItemPrice: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    orderItemTotal: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.black,
+      marginTop: 2,
+    },
+    
+    cartItemControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
+      marginBottom: spacing.xs,
+    },
+    qtyButton: {
+      width: 28,
+      height: 28,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: '#f0f0f0',
+      borderRadius: borderRadius.sm,
+    },
+    cartQty: {
+      fontSize: 14,
+      fontWeight: '600',
+      minWidth: 24,
+      textAlign: 'center',
+    },
+    
+    orderTotalRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginTop: spacing.sm,
+      paddingTop: spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: '#e0e0e0',
+    },
+    orderTotalLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    orderTotalValue: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.blue,
+    },
+    
+    orderSummary: {
+      padding: spacing.md,
+      backgroundColor: '#fff',
+      borderTopWidth: 1,
+      borderTopColor: '#e0e0e0',
+    },
+    summaryRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: spacing.xs,
+    },
+    summaryRowTotal: {
+      paddingTop: spacing.sm,
+      marginTop: spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: '#e0e0e0',
+    },
+    summaryLabel: {
+      fontSize: 14,
+      color: colors.blackLight,
+    },
+    summaryValue: {
+      fontSize: 14,
+      color: colors.black,
+    },
+    summaryLabelTotal: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.black,
+    },
+    summaryValueTotal: {
+      fontSize: 18,
+      fontWeight: '700',
+      color: colors.black,
+    },
+    summaryLabelDue: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: '#F44336',
+    },
+    summaryValueDue: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: '#F44336',
+    },
+    
+    bottomActions: {
+      padding: spacing.sm,
+      gap: spacing.sm,
+      backgroundColor: '#fff',
+      borderTopWidth: 1,
+      borderTopColor: '#e0e0e0',
+    },
+    sendButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.md,
+      borderRadius: borderRadius.md,
+      backgroundColor: colors.blue,
+    },
+    sendButtonText: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.white,
+    },
+    checkoutButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.md,
+      borderRadius: borderRadius.md,
+      backgroundColor: '#4CAF50',
+    },
+    checkoutButtonText: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.white,
+    },
+    clearTableButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.md,
+      borderRadius: borderRadius.md,
+      backgroundColor: '#FF9800',
+    },
+    clearTableButtonText: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.white,
+    },
+    buttonDisabled: {
+      opacity: 0.6,
+    },
+    
+    // Right Panel
+    rightPanel: {
+      flex: 1,
+      backgroundColor: '#1a1a1a',
+      height: isMobile ? '50%' : '100%',
+    },
+    
+    categoryTabs: {
+      backgroundColor: '#2a2a2a',
+      borderBottomWidth: 1,
+      borderBottomColor: '#333',
+    },
+    categoryTabsContent: {
+      paddingHorizontal: spacing.sm,
+    },
+    categoryTab: {
+      paddingHorizontal: spacing.lg,
+      paddingVertical: spacing.md,
+      borderBottomWidth: 3,
+      borderBottomColor: 'transparent',
+    },
+    categoryTabActive: {
+      borderBottomColor: '#4CAF50',
+    },
+    categoryTabText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: '#888',
+    },
+    categoryTabTextActive: {
+      color: '#4CAF50',
+    },
+    
+    searchContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: '#2a2a2a',
+      margin: spacing.md,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      borderRadius: borderRadius.md,
+      gap: spacing.sm,
+    },
+    searchInput: {
+      flex: 1,
+      fontSize: 14,
+      color: '#fff',
+      paddingVertical: Platform.OS === 'ios' ? spacing.xs : 0,
+    },
+    
+    menuScroll: {
+      flex: 1,
+    },
+    menuGrid: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      padding: spacing.md,
+      gap: spacing.md,
+    },
+    
+    emptyMenu: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: spacing.xl * 2,
+      width: '100%',
+    },
+    emptyMenuText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: colors.blackLight,
+      marginTop: spacing.md,
+    },
+    emptyMenuSubtext: {
+      fontSize: 14,
+      color: colors.blackLight,
+      marginTop: spacing.xs,
+    },
+    
+    menuItemCard: {
+      backgroundColor: '#2a2a2a',
+      borderRadius: borderRadius.md,
+      overflow: 'hidden',
+    },
+    menuItemImage: {
+      width: '100%',
+      height: isMobile ? 100 : 120,
+      backgroundColor: '#333',
+    },
+    menuItemImagePlaceholder: {
+      width: '100%',
+      height: isMobile ? 100 : 120,
+      backgroundColor: '#333',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    menuItemInfo: {
+      padding: spacing.sm,
+    },
+    menuItemName: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: '#fff',
+      marginBottom: 4,
+    },
+    menuItemPrice: {
+      fontSize: 15,
+      fontWeight: '700',
+      color: '#4CAF50',
+    },
+    typeBadge: {
+      position: 'absolute',
+      top: spacing.xs,
+      right: spacing.xs,
+      width: 18,
+      height: 18,
+      borderRadius: 3,
+      borderWidth: 1.5,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    vegBadge: {
+      borderColor: '#4CAF50',
+    },
+    nonVegBadge: {
+      borderColor: '#F44336',
+    },
+    vegDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: '#4CAF50',
+    },
+    nonVegDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: '#F44336',
+    },
+    
+    // Modals
+    modalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      justifyContent: 'flex-end',
+    },
+    modalContent: {
+      backgroundColor: '#fff',
+      borderTopLeftRadius: borderRadius.lg,
+      borderTopRightRadius: borderRadius.lg,
+      padding: spacing.lg,
+    },
+    confirmModalContent: {
+      backgroundColor: '#fff',
+      borderTopLeftRadius: borderRadius.lg,
+      borderTopRightRadius: borderRadius.lg,
+      padding: spacing.lg,
+      alignItems: 'center',
+    },
+    confirmModalIcon: {
+      marginBottom: spacing.md,
+    },
+    confirmModalTitle: {
+      fontSize: 20,
+      fontWeight: '700',
+      color: colors.black,
+      marginBottom: spacing.sm,
+    },
+    confirmModalMessage: {
+      fontSize: 14,
+      color: colors.blackLight,
+      textAlign: 'center',
+      marginBottom: spacing.lg,
+      lineHeight: 20,
+    },
+    modalTitle: {
+      fontSize: 20,
+      fontWeight: '700',
+      color: colors.black,
+      marginBottom: spacing.lg,
+    },
+    
+    paymentOption: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      padding: spacing.md,
+      borderRadius: borderRadius.md,
+      borderWidth: 2,
+      borderColor: '#e0e0e0',
+      marginBottom: spacing.sm,
+    },
+    paymentOptionActive: {
+      borderColor: colors.blue,
+      backgroundColor: '#e3f2fd',
+    },
+    paymentOptionContent: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.md,
+    },
+    paymentOptionText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    paymentOptionTextActive: {
+      color: colors.blue,
+    },
+    
+    modalTotal: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingVertical: spacing.md,
+      borderTopWidth: 1,
+      borderTopColor: '#e0e0e0',
+      marginTop: spacing.md,
+    },
+    modalTotalLabel: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    modalTotalAmount: {
+      fontSize: 24,
+      fontWeight: '700',
+      color: colors.blue,
+    },
+    
+    modalActions: {
+      flexDirection: 'row',
+      gap: spacing.md,
+      marginTop: spacing.lg,
+    },
+    modalButton: {
+      flex: 1,
+      paddingVertical: spacing.md,
+      borderRadius: borderRadius.md,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    modalButtonCancel: {
+      backgroundColor: '#f5f5f5',
+    },
+    modalButtonCancelText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    modalButtonConfirm: {
+      backgroundColor: colors.blue,
+    },
+    clearConfirmButton: {
+      backgroundColor: '#FF9800',
+    },
+    modalButtonConfirmText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: colors.white,
+    },
+    
+    // Toast
+    toastContainer: {
+      position: 'absolute',
+      top: 0,
+      left: spacing.md,
+      right: spacing.md,
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: spacing.md,
+      borderRadius: borderRadius.md,
+      gap: spacing.sm,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.3,
+      shadowRadius: 8,
+      elevation: 8,
+    },
+    toastText: {
+      flex: 1,
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.white,
+    },
+    toastClose: {
+      padding: spacing.xs,
+    },
+  });
+};
