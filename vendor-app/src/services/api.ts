@@ -208,6 +208,20 @@ export const inventoryAPI = {
     api.get(`/inventory/locations/${restaurantId}`),
 };
 
+// Customer APIs
+export const customerAPI = {
+  getCustomers: (restaurantId: string, params?: { search?: string; segment?: string; sort_by?: string; limit?: number }) =>
+    api.get(`/customers/${restaurantId}`, { params }),
+  
+  getCustomerById: (customerId: string) =>
+    api.get(`/customers/detail/${customerId}`),
+  
+  searchCustomer: (restaurantId: string, phone: string) =>
+    api.get('/customers/search', { params: { restaurant_id: restaurantId, phone } }),
+  
+  getDashboard: (restaurantId: string) =>
+    api.get(`/customers/dashboard/${restaurantId}`),
+};
 // Modifier APIs
 export const modifierAPI = {
   // Modifier Groups
