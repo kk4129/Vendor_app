@@ -12,9 +12,11 @@
  * 6. Fixed category tabs scroll indicator visibility
  * 7. Improved empty state styling
  * 8. Fixed modal safe area padding on mobile
+ * 9. Fixed non-serializable navigation params warning
+ * 10. Fixed aria-hidden focus issue on web navigation
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -29,6 +31,8 @@ import {
   Dimensions,
   useWindowDimensions,
   Platform,
+  Keyboard,
+  findNodeHandle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -37,6 +41,19 @@ import { commonStyles } from '../styles/common';
 import { tableAPI, menuAPI, restaurantAPI, orderAPI } from '../services/api';
 import { Table, MenuCategory, MenuItem, Order } from '../types';
 import { wp, rf } from '../utils/responsive';
+import { useFocusEffect } from '@react-navigation/native';
+
+// Web blur helper - call before any navigation
+const blurActiveElementOnWeb = () => {
+  if (Platform.OS === 'web' && typeof document !== 'undefined') {
+    const activeElement = document.activeElement as HTMLElement;
+    if (activeElement && typeof activeElement.blur === 'function') {
+      activeElement.blur();
+    }
+    // Also try to focus the body to ensure nothing retains focus
+    document.body?.focus?.();
+  }
+};
 
 type ToastType = 'success' | 'error' | 'warning';
 
@@ -90,6 +107,38 @@ export default function TableOrderScreen({ route, navigation }: any) {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Fix aria-hidden issue: blur active element before screen is removed
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('beforeRemove', () => {
+      blurActiveElementOnWeb();
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  // Also blur on blur event (when navigating away)
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('blur', () => {
+      blurActiveElementOnWeb();
+    });
+    return unsubscribe;
+  }, [navigation]);
+
+  // Reload data when screen comes into focus (e.g., returning from Payment screen)
+  useFocusEffect(
+    useCallback(() => {
+      if (restaurantId) {
+        loadExistingOrders(restaurantId);
+        if (tableId) {
+          tableAPI.getTable(tableId).then(res => {
+            setTableData(res.data);
+          }).catch(err => {
+            console.error('Error reloading table:', err);
+          });
+        }
+      }
+    }, [restaurantId, tableId])
+  );
 
   const loadData = async () => {
     try {
@@ -359,7 +408,12 @@ export default function TableOrderScreen({ route, navigation }: any) {
     }
   };
 
+  // Fixed: Don't pass function in navigation params
   const handleCheckout = () => {
+    // Dismiss keyboard and blur active element
+    Keyboard.dismiss();
+    blurActiveElementOnWeb();
+    
     if (existingOrders.length === 0) {
       Alert.alert('No Orders', 'Please send an order first');
       return;
@@ -374,21 +428,24 @@ export default function TableOrderScreen({ route, navigation }: any) {
       return;
     }
 
-    navigation.navigate('Payment', {
-      orders: ordersNeedingPayment,
-      tableId: tableId,
-      activeSessionId: activeSessionId,
-      restaurantId: restaurantId || '',
-      onPaymentComplete: async () => {
-        if (restaurantId) {
-          await loadExistingOrders(restaurantId);
-          if (tableId) {
-            const tableRes = await tableAPI.getTable(tableId);
-            setTableData(tableRes.data);
-          }
-        }
-      },
-    });
+    // Use requestAnimationFrame + setTimeout to ensure blur completes before navigation
+    const doNavigate = () => {
+      blurActiveElementOnWeb();
+      navigation.navigate('Payment', {
+        orders: ordersNeedingPayment,
+        tableId: tableId,
+        activeSessionId: activeSessionId,
+        restaurantId: restaurantId || '',
+      });
+    };
+
+    if (Platform.OS === 'web') {
+      requestAnimationFrame(() => {
+        setTimeout(doNavigate, 0);
+      });
+    } else {
+      doNavigate();
+    }
   };
 
   const handleClearTable = async () => {
@@ -604,8 +661,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 {tableData?.number || 'Table'}
               </Text>
               <Text style={styles.tableSubtitle}>
-                Dine In
-                {tableData?.current_guests ? ` • ${tableData.current_guests} Guests` : ''}
+                {`Dine In${tableData?.current_guests ? ` • ${tableData.current_guests} Guests` : ''}`}
               </Text>
             </View>
             <View style={styles.topBarRight}>
@@ -657,7 +713,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                   <View key={order.id} style={styles.existingOrderCard}>
                     <View style={styles.orderCardHeader}>
                       <Text style={styles.existingOrderNumber}>
-                        Order {order.order_number}
+                        {`Order ${order.order_number}`}
                       </Text>
                       <View style={[
                         styles.paymentStatusBadge,
@@ -689,10 +745,10 @@ export default function TableOrderScreen({ route, navigation }: any) {
                         </View>
                         <View style={styles.orderItemRight}>
                           <Text style={styles.orderItemQty}>
-                            {orderItem.quantity} × ₹{orderItem.unit_price}
+                            {`${orderItem.quantity} × ₹${orderItem.unit_price}`}
                           </Text>
                           <Text style={styles.orderItemTotal}>
-                            ₹{orderItem.total_price.toFixed(2)}
+                            {`₹${orderItem.total_price.toFixed(2)}`}
                           </Text>
                         </View>
                       </View>
@@ -700,7 +756,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                     <View style={styles.orderTotalRow}>
                       <Text style={styles.orderTotalLabel}>Order Total</Text>
                       <Text style={styles.orderTotalValue}>
-                        ₹{order.total_amount.toFixed(2)}
+                        {`₹${order.total_amount.toFixed(2)}`}
                       </Text>
                     </View>
                   </View>
@@ -713,7 +769,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 <Text style={styles.emptyCartSubtext}>Tap menu items to add</Text>
               </View>
             ) : (
-              <>
+              <View>
                 <Text style={styles.cartTitle}>New Order</Text>
                 {cart.map((cartItem, index) => (
                   <View key={index} style={styles.orderItem}>
@@ -745,12 +801,12 @@ export default function TableOrderScreen({ route, navigation }: any) {
                         </TouchableOpacity>
                       </View>
                       <Text style={styles.orderItemPrice}>
-                        ₹{cartItem.price.toFixed(2)}
+                        {`₹${cartItem.price.toFixed(2)}`}
                       </Text>
                     </View>
                   </View>
                 ))}
-              </>
+              </View>
             )}
           </ScrollView>
 
@@ -758,20 +814,20 @@ export default function TableOrderScreen({ route, navigation }: any) {
           <View style={styles.orderSummary}>
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>Subtotal</Text>
-              <Text style={styles.summaryValue}>₹{calculateSubtotal().toFixed(2)}</Text>
+              <Text style={styles.summaryValue}>{`₹${calculateSubtotal().toFixed(2)}`}</Text>
             </View>
             <View style={styles.summaryRow}>
               <Text style={styles.summaryLabel}>Tax (18%)</Text>
-              <Text style={styles.summaryValue}>₹{(calculateSubtotal() * 0.18).toFixed(2)}</Text>
+              <Text style={styles.summaryValue}>{`₹${(calculateSubtotal() * 0.18).toFixed(2)}`}</Text>
             </View>
             <View style={[styles.summaryRow, styles.summaryRowTotal]}>
               <Text style={styles.summaryLabelTotal}>Total</Text>
-              <Text style={styles.summaryValueTotal}>₹{calculateTotal().toFixed(2)}</Text>
+              <Text style={styles.summaryValueTotal}>{`₹${calculateTotal().toFixed(2)}`}</Text>
             </View>
             {(cart.length > 0 || existingOrders.some(o => o.payment_status !== 'paid')) && (
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabelDue}>Amount Due</Text>
-                <Text style={styles.summaryValueDue}>₹{calculateAmountDue().toFixed(2)}</Text>
+                <Text style={styles.summaryValueDue}>{`₹${calculateAmountDue().toFixed(2)}`}</Text>
               </View>
             )}
           </View>
@@ -881,9 +937,9 @@ export default function TableOrderScreen({ route, navigation }: any) {
               <View style={styles.emptyMenu}>
                 <Ionicons name="restaurant-outline" size={48} color={colors.blackLight} />
                 <Text style={styles.emptyMenuText}>No items found</Text>
-                {searchQuery && (
+                {searchQuery ? (
                   <Text style={styles.emptyMenuSubtext}>Try a different search term</Text>
-                )}
+                ) : null}
               </View>
             ) : (
               filteredItems.map((item) => (
@@ -909,7 +965,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                       {item.name}
                     </Text>
                     <Text style={styles.menuItemPrice}>
-                      ₹{item.base_price || item.variants?.[0]?.price || 0}
+                      {`₹${item.base_price || item.variants?.[0]?.price || 0}`}
                     </Text>
                   </View>
                   {item.type === 'veg' && (
@@ -971,7 +1027,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
             <View style={styles.modalTotal}>
               <Text style={styles.modalTotalLabel}>Total Amount</Text>
               <Text style={styles.modalTotalAmount}>
-                ₹{ordersNeedingPaymentTotal.toFixed(2)}
+                {`₹${ordersNeedingPaymentTotal.toFixed(2)}`}
               </Text>
             </View>
 

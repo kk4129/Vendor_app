@@ -22,8 +22,17 @@ import OrdersStackNavigator from './OrdersStackNavigator';
 import InventoryStackNavigator from './InventoryStackNavigator';
 import POSStackNavigator from './POSStackNavigator';
 
-const Tab = createBottomTabNavigator();
-const Stack = createNativeStackNavigator();
+// Types for navigation
+export type RootTabParamList = {
+  Dashboard: undefined;
+  Menu: undefined;
+  POS: undefined;
+  Orders: undefined;
+  Inventory: undefined;
+  Settings: undefined;
+};
+
+const Tab = createBottomTabNavigator<RootTabParamList>();
 
 export default function AppNavigator() {
   return (
@@ -110,8 +119,6 @@ export default function AppNavigator() {
           tabBarLabel: 'More',
         }}
       />
-      
     </Tab.Navigator>
   );
 }
-
