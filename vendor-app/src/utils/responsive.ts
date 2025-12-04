@@ -55,3 +55,4 @@ export const getResponsiveSpacing = (base: number): number => {
 export { SCREEN_WIDTH, SCREEN_HEIGHT };
 
 
+

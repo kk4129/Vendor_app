@@ -14,6 +14,11 @@
  * 8. Fixed modal safe area padding on mobile
  * 9. Fixed non-serializable navigation params warning
  * 10. Fixed aria-hidden focus issue on web navigation
+ * 11. Fixed search bar placeholder visibility
+ * 12. Removed split button, top bar icons, and reorder button
+ * 13. Improved order status display in Current Orders
+ * 14. Clear Table now only cancels pending orders
+ * 15. Table stays occupied if non-pending orders exist after cancellation
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -69,6 +74,41 @@ interface CartItem {
 // Helper function for responsive font size (fallback if not imported)
 const responsiveFontSize = (size: number, isMobile: boolean) => {
   return isMobile ? size * 0.9 : size;
+};
+
+// Helper to get status display info
+const getOrderStatusInfo = (status: string) => {
+  switch (status) {
+    case 'pending':
+      return { label: 'Pending', color: '#FF9800', bgColor: '#FFF3E0', icon: 'time-outline' as const };
+    case 'confirmed':
+      return { label: 'Confirmed', color: '#2196F3', bgColor: '#E3F2FD', icon: 'checkmark-circle-outline' as const };
+    case 'preparing':
+      return { label: 'Preparing', color: '#9C27B0', bgColor: '#F3E5F5', icon: 'restaurant-outline' as const };
+    case 'ready':
+      return { label: 'Ready', color: '#4CAF50', bgColor: '#E8F5E9', icon: 'checkmark-done-outline' as const };
+    case 'served':
+      return { label: 'Served', color: '#00BCD4', bgColor: '#E0F7FA', icon: 'cafe-outline' as const };
+    case 'completed':
+      return { label: 'Completed', color: '#4CAF50', bgColor: '#E8F5E9', icon: 'checkmark-done-circle-outline' as const };
+    case 'cancelled':
+      return { label: 'Cancelled', color: '#F44336', bgColor: '#FFEBEE', icon: 'close-circle-outline' as const };
+    default:
+      return { label: status, color: '#757575', bgColor: '#F5F5F5', icon: 'ellipse-outline' as const };
+  }
+};
+
+const getPaymentStatusInfo = (status: string) => {
+  switch (status) {
+    case 'paid':
+      return { label: 'Paid', color: '#4CAF50', bgColor: '#E8F5E9', icon: 'checkmark-circle' as const };
+    case 'pending':
+      return { label: 'Unpaid', color: '#FF9800', bgColor: '#FFF3E0', icon: 'time' as const };
+    case 'partial':
+      return { label: 'Partial', color: '#2196F3', bgColor: '#E3F2FD', icon: 'pie-chart' as const };
+    default:
+      return { label: 'Unpaid', color: '#FF9800', bgColor: '#FFF3E0', icon: 'time' as const };
+  }
 };
 
 export default function TableOrderScreen({ route, navigation }: any) {
@@ -458,41 +498,50 @@ export default function TableOrderScreen({ route, navigation }: any) {
         return;
       }
       
-      const hasOrders = existingOrders.length > 0;
-      const totalBill = existingOrders.reduce(
-        (sum, order) => sum + order.total_amount,
-        0
-      );
+      // Only cancel orders that are in pending status
+      const pendingOrders = existingOrders.filter(order => order.status === 'pending');
+      const nonPendingOrders = existingOrders.filter(order => order.status !== 'pending' && order.status !== 'cancelled');
       
-      if (activeSessionId) {
-        try {
-          await tableAPI.completeSession(activeSessionId, {
-            total_amount: totalBill,
-            payment_status: 'paid',
-          });
-        } catch (error) {
-          console.error('Error completing session:', error);
-        }
-      }
-      
-      if (hasOrders) {
-        for (const order of existingOrders) {
+      if (pendingOrders.length > 0) {
+        for (const order of pendingOrders) {
           try {
-            await orderAPI.updateOrderStatus(order.id, 'completed');
+            await orderAPI.updateOrderStatus(order.id, 'cancelled');
           } catch (error) {
-            console.error(`Error completing order ${order.id}:`, error);
+            console.error(`Error cancelling order ${order.id}:`, error);
           }
         }
+        showToast(`${pendingOrders.length} pending order(s) cancelled`, 'success');
       }
       
-      await tableAPI.updateTableStatus(tableId, { status: 'available' });
+      // Only change table status to available if no active orders remain
+      if (nonPendingOrders.length === 0) {
+        // No active orders remain, clear the table completely
+        if (activeSessionId) {
+          try {
+            await tableAPI.completeSession(activeSessionId, {
+              total_amount: 0,
+              payment_status: 'cancelled',
+            });
+          } catch (error) {
+            console.error('Error completing session:', error);
+          }
+        }
+        
+        await tableAPI.updateTableStatus(tableId, { status: 'available' });
+        showToast('Table cleared successfully', 'success');
+        
+        setTimeout(() => {
+          navigation.goBack();
+        }, 1000);
+      } else {
+        // There are still active orders, reload the orders list and stay on screen
+        if (restaurantId) {
+          await loadExistingOrders(restaurantId);
+        }
+        showToast('Pending orders cancelled. Table still has active orders.', 'warning');
+      }
       
       setLoading(false);
-      showToast('Table cleared and ready', 'success');
-      
-      setTimeout(() => {
-        navigation.goBack();
-      }, 1000);
     } catch (error: any) {
       console.error('Clear table error:', error);
       setLoading(false);
@@ -565,59 +614,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
     }
   };
 
-  const handleReorder = async () => {
-    if (tableData?.status !== 'occupied') {
-      showToast('Reorder is only available for occupied tables', 'warning');
-      return;
-    }
-
-    if (existingOrders.length === 0) {
-      showToast('No previous orders to reorder', 'warning');
-      return;
-    }
-
-    const itemsToAdd: CartItem[] = [];
-    
-    existingOrders.forEach((order) => {
-      order.items?.forEach((orderItem) => {
-        const menuItem = menuItems.find((mi) => mi.id === orderItem.menu_item_id);
-        if (menuItem) {
-          itemsToAdd.push({
-            item: menuItem,
-            quantity: orderItem.quantity,
-            variant: orderItem.variant || undefined,
-            customizations: orderItem.customizations || undefined,
-            price: orderItem.total_price,
-          });
-        }
-      });
-    });
-
-    const updatedCart = [...cart];
-    
-    itemsToAdd.forEach((itemToAdd) => {
-      const existingIndex = updatedCart.findIndex(
-        (ci) =>
-          ci.item.id === itemToAdd.item.id &&
-          ci.variant === itemToAdd.variant &&
-          JSON.stringify(ci.customizations || []) === JSON.stringify(itemToAdd.customizations || [])
-      );
-
-      if (existingIndex >= 0) {
-        updatedCart[existingIndex] = {
-          ...updatedCart[existingIndex],
-          quantity: updatedCart[existingIndex].quantity + itemToAdd.quantity,
-          price: updatedCart[existingIndex].price + itemToAdd.price,
-        };
-      } else {
-        updatedCart.push(itemToAdd);
-      }
-    });
-
-    setCart(updatedCart);
-    showToast('Items added to cart', 'success');
-  };
-
   // Calculate menu item card width based on screen size
   const getMenuItemWidth = useCallback(() => {
     const padding = isMobile ? spacing.sm * 2 : spacing.md * 2;
@@ -647,7 +643,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
       <View style={styles.content}>
         {/* Left Panel - Order Summary */}
         <View style={styles.leftPanel}>
-          {/* Top Bar */}
+          {/* Top Bar - Removed icon buttons */}
           <View style={styles.topBar}>
             <TouchableOpacity 
               onPress={() => navigation.goBack()}
@@ -664,39 +660,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 {`Dine In${tableData?.current_guests ? ` • ${tableData.current_guests} Guests` : ''}`}
               </Text>
             </View>
-            <View style={styles.topBarRight}>
-              <TouchableOpacity style={styles.iconButton}>
-                <Ionicons name="cash-outline" size={22} color={colors.black} />
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.iconButton}>
-                <Ionicons name="print-outline" size={22} color={colors.black} />
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Action Buttons */}
-          <View style={styles.actionButtons}>
-            <TouchableOpacity
-              style={[
-                styles.actionBtn,
-                (tableData?.status !== 'occupied' || existingOrders.length === 0) &&
-                  styles.actionBtnDisabled,
-              ]}
-              onPress={handleReorder}
-              disabled={tableData?.status !== 'occupied' || existingOrders.length === 0}
-            >
-              <Ionicons name="refresh" size={18} color={colors.black} />
-              <Text style={styles.actionBtnText}>Reorder</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.actionBtn}
-              onPress={() => {
-                Alert.alert('Coming Soon', 'Split bill feature coming soon');
-              }}
-            >
-              <Ionicons name="git-branch" size={18} color={colors.black} />
-              <Text style={styles.actionBtnText}>Split</Text>
-            </TouchableOpacity>
           </View>
 
           {/* Order Items */}
@@ -709,58 +672,71 @@ export default function TableOrderScreen({ route, navigation }: any) {
             {cart.length === 0 && existingOrders.length > 0 ? (
               <View>
                 <Text style={styles.existingOrdersTitle}>Current Orders</Text>
-                {existingOrders.map((order) => (
-                  <View key={order.id} style={styles.existingOrderCard}>
-                    <View style={styles.orderCardHeader}>
-                      <Text style={styles.existingOrderNumber}>
-                        {`Order ${order.order_number}`}
-                      </Text>
-                      <View style={[
-                        styles.paymentStatusBadge,
-                        order.payment_status === 'paid' 
-                          ? styles.paymentStatusPaid 
-                          : styles.paymentStatusPending
-                      ]}>
-                        <Text style={styles.paymentStatusText}>
-                          {order.payment_status === 'paid' ? 'Paid' : 'Pending'}
+                {existingOrders.map((order) => {
+                  const statusInfo = getOrderStatusInfo(order.status);
+                  const paymentInfo = getPaymentStatusInfo(order.payment_status);
+                  
+                  return (
+                    <View key={order.id} style={styles.existingOrderCard}>
+                      {/* Order Header with Number */}
+                      <View style={styles.orderCardHeader}>
+                        <Text style={styles.orderNumberText}>
+                          {`#${order.order_number || order.id.slice(-6).toUpperCase()}`}
+                        </Text>
+                        <Text style={styles.orderTimeText}>
+                          {order.created_at 
+                            ? new Date(order.created_at).toLocaleTimeString('en-IN', { 
+                                hour: '2-digit', 
+                                minute: '2-digit' 
+                              })
+                            : ''}
+                        </Text>
+                      </View>
+
+                      {/* Status Badges Row */}
+                      <View style={styles.statusBadgesRow}>
+                        {/* Order Status Badge */}
+                        <View style={[styles.statusBadge, { backgroundColor: statusInfo.bgColor }]}>
+                          <Ionicons name={statusInfo.icon} size={14} color={statusInfo.color} />
+                          <Text style={[styles.statusBadgeText, { color: statusInfo.color }]}>
+                            {statusInfo.label}
+                          </Text>
+                        </View>
+                        
+                        {/* Payment Status Badge */}
+                        <View style={[styles.statusBadge, { backgroundColor: paymentInfo.bgColor }]}>
+                          <Ionicons name={paymentInfo.icon} size={14} color={paymentInfo.color} />
+                          <Text style={[styles.statusBadgeText, { color: paymentInfo.color }]}>
+                            {paymentInfo.label}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Order Items */}
+                      <View style={styles.orderItemsList}>
+                        {order.items?.map((orderItem, idx) => (
+                          <View key={idx} style={styles.orderItemRow}>
+                            <View style={styles.orderItemInfo}>
+                              <Text style={styles.orderItemQtyBadge}>{orderItem.quantity}x</Text>
+                              <Text style={styles.orderItemNameText}>{orderItem.item_name}</Text>
+                            </View>
+                            <Text style={styles.orderItemPriceText}>
+                              {`₹${orderItem.total_price.toFixed(0)}`}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+
+                      {/* Order Total */}
+                      <View style={styles.orderCardFooter}>
+                        <Text style={styles.orderTotalLabel}>Order Total</Text>
+                        <Text style={styles.orderTotalAmount}>
+                          {`₹${order.total_amount.toFixed(2)}`}
                         </Text>
                       </View>
                     </View>
-                    {order.items?.map((orderItem, idx) => (
-                      <View key={idx} style={styles.orderItem}>
-                        <View style={styles.orderItemLeft}>
-                          <Text style={styles.orderItemName}>
-                            {orderItem.item_name}
-                          </Text>
-                          {orderItem.variant && (
-                            <Text style={styles.orderItemModifier}>
-                              {orderItem.variant}
-                            </Text>
-                          )}
-                          {orderItem.customizations?.map((mod, modIdx) => (
-                            <Text key={modIdx} style={styles.orderItemModifier}>
-                              {mod}
-                            </Text>
-                          ))}
-                        </View>
-                        <View style={styles.orderItemRight}>
-                          <Text style={styles.orderItemQty}>
-                            {`${orderItem.quantity} × ₹${orderItem.unit_price}`}
-                          </Text>
-                          <Text style={styles.orderItemTotal}>
-                            {`₹${orderItem.total_price.toFixed(2)}`}
-                          </Text>
-                        </View>
-                      </View>
-                    ))}
-                    <View style={styles.orderTotalRow}>
-                      <Text style={styles.orderTotalLabel}>Order Total</Text>
-                      <Text style={styles.orderTotalValue}>
-                        {`₹${order.total_amount.toFixed(2)}`}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
+                  );
+                })}
               </View>
             ) : cart.length === 0 ? (
               <View style={styles.emptyCart}>
@@ -770,14 +746,16 @@ export default function TableOrderScreen({ route, navigation }: any) {
               </View>
             ) : (
               <View>
-                <Text style={styles.cartTitle}>New Order</Text>
+                <Text style={styles.cartTitle}>
+                  {existingOrders.length > 0 ? 'Additional Items' : 'New Order'}
+                </Text>
                 {cart.map((cartItem, index) => (
                   <View key={index} style={styles.orderItem}>
                     <View style={styles.orderItemLeft}>
                       <Text style={styles.orderItemName}>{cartItem.item.name}</Text>
-                      {cartItem.variant && (
+                      {cartItem.variant ? (
                         <Text style={styles.orderItemModifier}>{cartItem.variant}</Text>
-                      )}
+                      ) : null}
                       {cartItem.customizations?.map((mod, idx) => (
                         <Text key={idx} style={styles.orderItemModifier}>
                           {mod}
@@ -812,30 +790,22 @@ export default function TableOrderScreen({ route, navigation }: any) {
 
           {/* Order Summary */}
           <View style={styles.orderSummary}>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Subtotal</Text>
-              <Text style={styles.summaryValue}>{`₹${calculateSubtotal().toFixed(2)}`}</Text>
-            </View>
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Tax (18%)</Text>
-              <Text style={styles.summaryValue}>{`₹${(calculateSubtotal() * 0.18).toFixed(2)}`}</Text>
-            </View>
             <View style={[styles.summaryRow, styles.summaryRowTotal]}>
               <Text style={styles.summaryLabelTotal}>Total</Text>
               <Text style={styles.summaryValueTotal}>{`₹${calculateTotal().toFixed(2)}`}</Text>
             </View>
-            {(cart.length > 0 || existingOrders.some(o => o.payment_status !== 'paid')) && (
+            {(cart.length > 0 || existingOrders.some(o => o.payment_status !== 'paid')) ? (
               <View style={styles.summaryRow}>
                 <Text style={styles.summaryLabelDue}>Amount Due</Text>
                 <Text style={styles.summaryValueDue}>{`₹${calculateAmountDue().toFixed(2)}`}</Text>
               </View>
-            )}
+            ) : null}
           </View>
 
           {/* Action Buttons Container */}
           <View style={styles.bottomActions}>
-            {/* Send Button - Show when cart has items */}
-            {cart.length > 0 && (
+            {/* Send Order Button - Only show for FIRST order (no existing orders) */}
+            {cart.length > 0 && existingOrders.length === 0 ? (
               <TouchableOpacity
                 style={[styles.sendButton, loading && styles.buttonDisabled]}
                 onPress={handleSend}
@@ -846,10 +816,24 @@ export default function TableOrderScreen({ route, navigation }: any) {
                   {loading ? 'Sending...' : 'Send Order'}
                 </Text>
               </TouchableOpacity>
-            )}
+            ) : null}
+
+            {/* Add to Order Button - Show when adding more items to existing orders */}
+            {cart.length > 0 && existingOrders.length > 0 ? (
+              <TouchableOpacity
+                style={[styles.addToOrderButton, loading && styles.buttonDisabled]}
+                onPress={handleSend}
+                disabled={loading}
+              >
+                <Ionicons name="add-circle" size={20} color={colors.white} />
+                <Text style={styles.addToOrderButtonText}>
+                  {loading ? 'Adding...' : `Add to Order • ₹${calculateTotal().toFixed(2)}`}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
 
             {/* Checkout Button - Show for existing orders that need payment */}
-            {cart.length === 0 && existingOrders.length > 0 && ordersNeedingPaymentTotal > 0 && (
+            {cart.length === 0 && existingOrders.length > 0 && ordersNeedingPaymentTotal > 0 ? (
               <TouchableOpacity
                 style={[styles.checkoutButton, loading && styles.buttonDisabled]}
                 onPress={handleCheckout}
@@ -860,22 +844,25 @@ export default function TableOrderScreen({ route, navigation }: any) {
                   {loading ? 'Processing...' : `Checkout ₹${ordersNeedingPaymentTotal.toFixed(2)}`}
                 </Text>
               </TouchableOpacity>
-            )}
+            ) : null}
             
-            {/* Clear Table Button - Show for occupied tables */}
-            {tableData?.status === 'occupied' && (
+            {/* Clear Table Button - Show for occupied tables when no cart items and has pending orders */}
+            {tableData?.status === 'occupied' && cart.length === 0 && existingOrders.some(o => o.status === 'pending') ? (
               <TouchableOpacity
                 style={[styles.clearTableButton, loading && styles.buttonDisabled]}
                 onPress={() => !loading && setShowClearTableModal(true)}
                 disabled={loading}
                 activeOpacity={0.7}
               >
-                <Ionicons name="checkmark-done" size={20} color={colors.white} />
+                <Ionicons name="close-circle" size={20} color={colors.white} />
                 <Text style={styles.clearTableButtonText}>
-                  {loading ? 'Processing...' : 'Clear Table & Pay'}
+                  {loading ? 'Processing...' : 
+                    existingOrders.filter(o => o.status !== 'pending' && o.status !== 'cancelled').length > 0
+                      ? 'Cancel Pending Orders'
+                      : 'Clear Table'}
                 </Text>
               </TouchableOpacity>
-            )}
+            ) : null}
           </View>
         </View>
 
@@ -910,21 +897,21 @@ export default function TableOrderScreen({ route, navigation }: any) {
             </ScrollView>
           </View>
 
-          {/* Search Bar */}
+          {/* Search Bar - Fixed placeholder color */}
           <View style={styles.searchContainer}>
-            <Ionicons name="search" size={20} color={colors.blackLight} />
+            <Ionicons name="search" size={20} color="#999" />
             <TextInput
               style={styles.searchInput}
               placeholder="Search menu items..."
-              placeholderTextColor={colors.blackLight}
+              placeholderTextColor="#888"
               value={searchQuery}
               onChangeText={setSearchQuery}
             />
-            {searchQuery.length > 0 && (
+            {searchQuery.length > 0 ? (
               <TouchableOpacity onPress={() => setSearchQuery('')}>
-                <Ionicons name="close-circle" size={20} color={colors.blackLight} />
+                <Ionicons name="close-circle" size={20} color="#fff" />
               </TouchableOpacity>
-            )}
+            ) : null}
           </View>
 
           {/* Menu Items Grid */}
@@ -957,7 +944,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                     />
                   ) : (
                     <View style={styles.menuItemImagePlaceholder}>
-                      <Ionicons name="image-outline" size={32} color={colors.blackLight} />
+                      <Ionicons name="fast-food-outline" size={32} color="#666" />
                     </View>
                   )}
                   <View style={styles.menuItemInfo}>
@@ -968,16 +955,16 @@ export default function TableOrderScreen({ route, navigation }: any) {
                       {`₹${item.base_price || item.variants?.[0]?.price || 0}`}
                     </Text>
                   </View>
-                  {item.type === 'veg' && (
+                  {item.type === 'veg' ? (
                     <View style={[styles.typeBadge, styles.vegBadge]}>
                       <View style={styles.vegDot} />
                     </View>
-                  )}
-                  {item.type === 'non_veg' && (
+                  ) : null}
+                  {item.type === 'non_veg' ? (
                     <View style={[styles.typeBadge, styles.nonVegBadge]}>
                       <View style={styles.nonVegDot} />
                     </View>
-                  )}
+                  ) : null}
                 </TouchableOpacity>
               ))
             )}
@@ -1018,9 +1005,9 @@ export default function TableOrderScreen({ route, navigation }: any) {
                     {method === 'cash' ? 'Cash' : method === 'upi' ? 'UPI' : 'Card'}
                   </Text>
                 </View>
-                {paymentMethod === method && (
+                {paymentMethod === method ? (
                   <Ionicons name="checkmark-circle" size={24} color={colors.blue} />
-                )}
+                ) : null}
               </TouchableOpacity>
             ))}
 
@@ -1062,13 +1049,26 @@ export default function TableOrderScreen({ route, navigation }: any) {
         <View style={styles.modalOverlay}>
           <View style={[styles.confirmModalContent, { paddingBottom: insets.bottom + spacing.lg }]}>
             <View style={styles.confirmModalIcon}>
-              <Ionicons name="checkmark-done-circle" size={48} color="#FF9800" />
+              <Ionicons name="warning" size={48} color="#F44336" />
             </View>
-            <Text style={styles.confirmModalTitle}>Clear Table?</Text>
+            <Text style={styles.confirmModalTitle}>
+              {existingOrders.filter(o => o.status !== 'pending' && o.status !== 'cancelled').length > 0
+                ? 'Cancel Pending Orders?'
+                : 'Clear Table?'}
+            </Text>
             <Text style={styles.confirmModalMessage}>
-              {existingOrders.length > 0
-                ? 'This will complete payment and make the table available for new guests.'
-                : 'This will make the table available for new guests.'}
+              {(() => {
+                const pendingCount = existingOrders.filter(o => o.status === 'pending').length;
+                const activeCount = existingOrders.filter(o => o.status !== 'pending' && o.status !== 'cancelled').length;
+                
+                if (pendingCount === 0) {
+                  return 'No pending orders to cancel.';
+                } else if (activeCount > 0) {
+                  return `This will cancel ${pendingCount} pending order(s). ${activeCount} active order(s) will remain and the table will stay occupied.`;
+                } else {
+                  return `This will cancel ${pendingCount} pending order(s) and make the table available for new guests.`;
+                }
+              })()}
             </Text>
 
             <View style={styles.modalActions}>
@@ -1084,10 +1084,10 @@ export default function TableOrderScreen({ route, navigation }: any) {
                   setShowClearTableModal(false);
                   handleClearTable();
                 }}
-                disabled={loading}
+                disabled={loading || existingOrders.filter(o => o.status === 'pending').length === 0}
               >
                 <Text style={styles.modalButtonConfirmText}>
-                  {loading ? 'Processing...' : 'Clear Table'}
+                  {loading ? 'Processing...' : 'Confirm'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -1096,7 +1096,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
       </Modal>
 
       {/* Toast Notification */}
-      {toastVisible && (
+      {toastVisible ? (
         <Animated.View
           style={[
             styles.toastContainer,
@@ -1110,7 +1110,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
             <Ionicons name="close" size={20} color={colors.white} />
           </TouchableOpacity>
         </Animated.View>
-      )}
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1171,42 +1171,6 @@ const createStyles = (
       color: colors.blackLight,
       marginTop: 2,
     },
-    topBarRight: {
-      flexDirection: 'row',
-      gap: spacing.xs,
-    },
-    iconButton: {
-      padding: spacing.sm,
-      borderRadius: borderRadius.sm,
-    },
-    
-    actionButtons: {
-      flexDirection: 'row',
-      padding: spacing.sm,
-      gap: spacing.sm,
-      backgroundColor: '#fff',
-      borderBottomWidth: 1,
-      borderBottomColor: '#e0e0e0',
-    },
-    actionBtn: {
-      flex: 1,
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: spacing.xs,
-      paddingVertical: spacing.sm,
-      paddingHorizontal: spacing.md,
-      borderRadius: borderRadius.md,
-      backgroundColor: '#f0f0f0',
-    },
-    actionBtnDisabled: {
-      opacity: 0.4,
-    },
-    actionBtnText: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.black,
-    },
     
     orderItems: {
       flex: 1,
@@ -1246,45 +1210,115 @@ const createStyles = (
       color: colors.black,
       marginBottom: spacing.md,
     },
+    
+    // Improved existing order card styles
     existingOrderCard: {
       backgroundColor: '#fff',
       borderRadius: borderRadius.md,
-      padding: spacing.md,
       marginBottom: spacing.md,
       shadowColor: '#000',
-      shadowOffset: { width: 0, height: 1 },
-      shadowOpacity: 0.05,
-      shadowRadius: 2,
-      elevation: 1,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.08,
+      shadowRadius: 4,
+      elevation: 2,
+      overflow: 'hidden',
     },
     orderCardHeader: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
-      marginBottom: spacing.sm,
-      paddingBottom: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      backgroundColor: '#f8f9fa',
+      borderBottomWidth: 1,
+      borderBottomColor: '#e0e0e0',
+    },
+    orderNumberText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: colors.black,
+    },
+    orderTimeText: {
+      fontSize: 12,
+      color: colors.blackLight,
+    },
+    statusBadgesRow: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
       borderBottomWidth: 1,
       borderBottomColor: '#f0f0f0',
     },
-    existingOrderNumber: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: colors.blue,
-    },
-    paymentStatusBadge: {
+    statusBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
       paddingHorizontal: spacing.sm,
       paddingVertical: 4,
       borderRadius: borderRadius.round,
     },
-    paymentStatusPaid: {
-      backgroundColor: '#e8f5e9',
-    },
-    paymentStatusPending: {
-      backgroundColor: '#fff3e0',
-    },
-    paymentStatusText: {
+    statusBadgeText: {
       fontSize: 12,
       fontWeight: '600',
+    },
+    orderItemsList: {
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+    },
+    orderItemRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingVertical: 6,
+    },
+    orderItemInfo: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flex: 1,
+      gap: spacing.sm,
+    },
+    orderItemQtyBadge: {
+      fontSize: 12,
+      fontWeight: '700',
+      color: colors.white,
+      backgroundColor: '#4CAF50',
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 4,
+      minWidth: 28,
+      textAlign: 'center',
+      overflow: 'hidden',
+    },
+    orderItemNameText: {
+      fontSize: 14,
+      color: colors.black,
+      flex: 1,
+    },
+    orderItemPriceText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    orderCardFooter: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
+      backgroundColor: '#f8f9fa',
+      borderTopWidth: 1,
+      borderTopColor: '#e0e0e0',
+    },
+    orderTotalLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    orderTotalAmount: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: '#4CAF50',
     },
     
     orderItem: {
@@ -1311,20 +1345,10 @@ const createStyles = (
     orderItemRight: {
       alignItems: 'flex-end',
     },
-    orderItemQty: {
-      fontSize: 12,
-      color: colors.blackLight,
-    },
     orderItemPrice: {
       fontSize: 14,
       fontWeight: '600',
       color: colors.black,
-    },
-    orderItemTotal: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: colors.black,
-      marginTop: 2,
     },
     
     cartItemControls: {
@@ -1348,25 +1372,6 @@ const createStyles = (
       textAlign: 'center',
     },
     
-    orderTotalRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginTop: spacing.sm,
-      paddingTop: spacing.sm,
-      borderTopWidth: 1,
-      borderTopColor: '#e0e0e0',
-    },
-    orderTotalLabel: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.black,
-    },
-    orderTotalValue: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: colors.blue,
-    },
-    
     orderSummary: {
       padding: spacing.md,
       backgroundColor: '#fff',
@@ -1383,14 +1388,6 @@ const createStyles = (
       marginTop: spacing.sm,
       borderTopWidth: 1,
       borderTopColor: '#e0e0e0',
-    },
-    summaryLabel: {
-      fontSize: 14,
-      color: colors.blackLight,
-    },
-    summaryValue: {
-      fontSize: 14,
-      color: colors.black,
     },
     summaryLabelTotal: {
       fontSize: 16,
@@ -1434,6 +1431,20 @@ const createStyles = (
       fontWeight: '700',
       color: colors.white,
     },
+    addToOrderButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: spacing.sm,
+      paddingVertical: spacing.md,
+      borderRadius: borderRadius.md,
+      backgroundColor: '#9C27B0',
+    },
+    addToOrderButtonText: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.white,
+    },
     checkoutButton: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -1455,7 +1466,7 @@ const createStyles = (
       gap: spacing.sm,
       paddingVertical: spacing.md,
       borderRadius: borderRadius.md,
-      backgroundColor: '#FF9800',
+      backgroundColor: '#F44336',
     },
     clearTableButtonText: {
       fontSize: 16,
@@ -1488,26 +1499,28 @@ const createStyles = (
       borderBottomColor: 'transparent',
     },
     categoryTabActive: {
-      borderBottomColor: '#4CAF50',
+      borderBottomColor: colors.blue,
     },
     categoryTabText: {
       fontSize: 14,
       fontWeight: '600',
-      color: '#888',
+      color: colors.white,
     },
     categoryTabTextActive: {
-      color: '#4CAF50',
+      color: colors.blue,
     },
     
     searchContainer: {
       flexDirection: 'row',
       alignItems: 'center',
-      backgroundColor: '#2a2a2a',
+      backgroundColor: '#333',
       margin: spacing.md,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       borderRadius: borderRadius.md,
       gap: spacing.sm,
+      borderWidth: 1,
+      borderColor: '#555',
     },
     searchInput: {
       flex: 1,
@@ -1558,7 +1571,7 @@ const createStyles = (
     menuItemImagePlaceholder: {
       width: '100%',
       height: isMobile ? 100 : 120,
-      backgroundColor: '#333',
+      backgroundColor: '#3a3a3a',
       alignItems: 'center',
       justifyContent: 'center',
     },
@@ -1720,7 +1733,7 @@ const createStyles = (
       backgroundColor: colors.blue,
     },
     clearConfirmButton: {
-      backgroundColor: '#FF9800',
+      backgroundColor: '#F44336',
     },
     modalButtonConfirmText: {
       fontSize: 16,
