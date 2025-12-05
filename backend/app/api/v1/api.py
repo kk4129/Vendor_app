@@ -12,6 +12,7 @@ from app.api.v1.endpoints import api_modifiers
 from app.api.v1.endpoints import api_table_management
 from app.api.v1.endpoints import loyalty
 from app.api.v1.endpoints import customers
+from app.api.v1.endpoints import api_analytics
 
 api_router = APIRouter()
 
@@ -41,6 +42,9 @@ api_router.include_router(loyalty.router, tags=["loyalty"])
 
 api_router.include_router(customers.router, prefix="/customers", tags=["customers"])
 
+# Include analytics endpoints
+api_router.include_router(api_analytics.router, prefix="/analytics", tags=["analytics"])
+
 # Status endpoint
 @api_router.get("/status")
 async def api_status():
@@ -56,6 +60,7 @@ async def api_status():
             "modifiers": "/api/v1/modifiers (modifier groups & choices)",
             "table-management": "/api/v1/table-management (tables, sessions, reservations)",
             "loyalty": "/api/v1/loyalty (loyalty program)",
-            "customers": "/api/v1/customers (customer management)"
+            "customers": "/api/v1/customers (customer management)",
+            "analytics": "/api/v1/analytics (dashboard analytics)"
         }
     }

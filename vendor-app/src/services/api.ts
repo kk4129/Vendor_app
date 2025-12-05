@@ -353,4 +353,9 @@ export const tableAPI = {
     api.get(`/table-management/dashboard/${restaurantId}`),
 };
 
+export const analyticsAPI = {
+  getDashboard: (restaurantId: string) =>
+    api.get(`/analytics/dashboard/${restaurantId}`),
+};
+
 export default api;
