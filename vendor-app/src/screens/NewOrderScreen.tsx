@@ -13,6 +13,7 @@ import {
   Alert,
   Modal,
   TextInput,
+  Dimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,6 +21,7 @@ import { colors, spacing, borderRadius } from '../styles/theme';
 import { commonStyles } from '../styles/common';
 import { menuAPI, restaurantAPI, orderAPI } from '../services/api';
 import { MenuItem } from '../types';
+import { SCREEN_WIDTH, rf } from '../utils/responsive';
 
 interface CartItem {
   item: MenuItem;
@@ -333,7 +335,7 @@ export default function NewOrderScreen({ navigation }: any) {
               disabled={cart.length === 0 || loading}
             >
               <Text style={styles.checkoutButtonText}>
-                {loading ? 'Processing...' : 'Checkout'}
+                {loading ? 'Processing...' : `Checkout ₹ ${calculateTotal().toFixed(2)} >`}
               </Text>
             </TouchableOpacity>
           </View>
@@ -472,7 +474,7 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-    flexDirection: 'row',
+    flexDirection: SCREEN_WIDTH < 768 ? 'column' : 'row',
   },
   menuScroll: {
     flex: 1,
@@ -485,7 +487,7 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   menuItemCard: {
-    width: '47%',
+    width: SCREEN_WIDTH < 768 ? '48%' : SCREEN_WIDTH < 1024 ? '47%' : '31%',
     backgroundColor: colors.white,
     borderRadius: borderRadius.md,
     padding: spacing.md,
@@ -527,10 +529,13 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   cartContainer: {
-    width: 300,
+    width: SCREEN_WIDTH < 768 ? SCREEN_WIDTH : 300,
+    maxWidth: SCREEN_WIDTH < 768 ? SCREEN_WIDTH : 400,
     backgroundColor: colors.white,
-    borderLeftWidth: 1,
+    borderLeftWidth: SCREEN_WIDTH < 768 ? 0 : 1,
+    borderTopWidth: SCREEN_WIDTH < 768 ? 1 : 0,
     borderLeftColor: colors.blackLighter,
+    borderTopColor: colors.blackLighter,
   },
   cartHeader: {
     flexDirection: 'row',
@@ -616,8 +621,8 @@ const styles = StyleSheet.create({
     color: colors.blue,
   },
   checkoutButton: {
-    backgroundColor: colors.blue,
-    borderRadius: borderRadius.round,
+    backgroundColor: '#4CAF50',
+    borderRadius: borderRadius.md,
     paddingVertical: spacing.md,
     alignItems: 'center',
     justifyContent: 'center',
@@ -628,7 +633,7 @@ const styles = StyleSheet.create({
   },
   checkoutButtonText: {
     color: colors.white,
-    fontSize: 18,
+    fontSize: rf(18),
     fontWeight: 'bold',
   },
   modalOverlay: {
