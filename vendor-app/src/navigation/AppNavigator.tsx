@@ -1,20 +1,18 @@
 /**
  * Main App Navigator
  * Bottom tab navigation for easy access
+ * 
+ * CHANGE: Replaced "Settings" (More) tab with "Admin" tab
  */
 
 import React from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { colors } from '../styles/theme';
 
 // Screens
 import DashboardScreen from '../screens/DashboardScreen';
-import MenuScreen from '../screens/MenuScreen';
-import OrdersScreen from '../screens/OrdersScreen';
-import InventoryScreen from '../screens/InventoryScreen';
-import SettingsScreen from '../screens/SettingsScreen';
+import AdminPortal from '../screens/admin/AdminPortal';
 
 // Stack navigators for nested screens
 import MenuStackNavigator from './MenuStackNavigator';
@@ -22,17 +20,7 @@ import OrdersStackNavigator from './OrdersStackNavigator';
 import InventoryStackNavigator from './InventoryStackNavigator';
 import POSStackNavigator from './POSStackNavigator';
 
-// Types for navigation
-export type RootTabParamList = {
-  Dashboard: undefined;
-  Menu: undefined;
-  POS: undefined;
-  Orders: undefined;
-  Inventory: undefined;
-  Settings: undefined;
-};
-
-const Tab = createBottomTabNavigator<RootTabParamList>();
+const Tab = createBottomTabNavigator();
 
 export default function AppNavigator() {
   return (
@@ -96,7 +84,7 @@ export default function AppNavigator() {
             <Ionicons name="receipt" size={size} color={color} />
           ),
           tabBarLabel: 'Orders',
-          tabBarBadge: undefined, // Will be set dynamically
+          tabBarBadge: undefined,
         }}
       />
       <Tab.Screen
@@ -110,13 +98,13 @@ export default function AppNavigator() {
         }}
       />
       <Tab.Screen
-        name="Settings"
-        component={SettingsScreen}
+        name="Admin"
+        component={AdminPortal}
         options={{
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="settings" size={size} color={color} />
+            <Ionicons name="analytics" size={size} color={color} />
           ),
-          tabBarLabel: 'More',
+          tabBarLabel: 'Admin',
         }}
       />
     </Tab.Navigator>
