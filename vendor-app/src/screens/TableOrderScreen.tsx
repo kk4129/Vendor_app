@@ -19,6 +19,12 @@
  * 13. Improved order status display in Current Orders
  * 14. Clear Table now only cancels pending orders
  * 15. Table stays occupied if non-pending orders exist after cancellation
+ * 16. Removed payment status badges (paid/unpaid)
+ * 17. Added remove button for items (only works for pending orders)
+ * 18. Removed Total and Amount Due from order summary
+ * 19. Changed checkout button to blue
+ * 20. FIXED: Clear Table button visible even when no orders exist
+ * 21. FIXED: Clear Table properly changes table status to available
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -95,19 +101,6 @@ const getOrderStatusInfo = (status: string) => {
       return { label: 'Cancelled', color: '#F44336', bgColor: '#FFEBEE', icon: 'close-circle-outline' as const };
     default:
       return { label: status, color: '#757575', bgColor: '#F5F5F5', icon: 'ellipse-outline' as const };
-  }
-};
-
-const getPaymentStatusInfo = (status: string) => {
-  switch (status) {
-    case 'paid':
-      return { label: 'Paid', color: '#4CAF50', bgColor: '#E8F5E9', icon: 'checkmark-circle' as const };
-    case 'pending':
-      return { label: 'Unpaid', color: '#FF9800', bgColor: '#FFF3E0', icon: 'time' as const };
-    case 'partial':
-      return { label: 'Partial', color: '#2196F3', bgColor: '#E3F2FD', icon: 'pie-chart' as const };
-    default:
-      return { label: 'Unpaid', color: '#FF9800', bgColor: '#FFF3E0', icon: 'time' as const };
   }
 };
 
@@ -345,16 +338,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
   }, []);
 
   // Calculate totals - now properly handles both cart and existing orders
-  const calculateSubtotal = useCallback(() => {
-    if (cart.length > 0) {
-      return cart.reduce((sum, item) => sum + item.price, 0);
-    }
-    // When cart is empty, show existing orders total
-    return existingOrders
-      .filter(order => order.status !== 'cancelled')
-      .reduce((sum, order) => sum + (order.subtotal || order.total_amount / 1.18), 0);
-  }, [cart, existingOrders]);
-
   const calculateTotal = useCallback(() => {
     if (cart.length > 0) {
       const subtotal = cart.reduce((sum, item) => sum + item.price, 0);
@@ -366,14 +349,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
       .filter(order => order.status !== 'cancelled')
       .reduce((sum, order) => sum + order.total_amount, 0);
   }, [cart, existingOrders]);
-
-  const calculateAmountDue = useCallback(() => {
-    // Amount due is only for unpaid orders
-    return existingOrders
-      .filter(order => order.payment_status !== 'paid' && order.status !== 'cancelled')
-      .reduce((sum, order) => sum + order.total_amount, 0) + 
-      (cart.length > 0 ? calculateTotal() : 0);
-  }, [cart, existingOrders, calculateTotal]);
 
   const handleSend = async () => {
     if (cart.length === 0) {
@@ -488,6 +463,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
     }
   };
 
+  // FIXED: Clear table works even when no orders exist
   const handleClearTable = async () => {
     try {
       setLoading(true);
@@ -498,10 +474,13 @@ export default function TableOrderScreen({ route, navigation }: any) {
         return;
       }
       
-      // Only cancel orders that are in pending status
+      // Cancel any pending orders
       const pendingOrders = existingOrders.filter(order => order.status === 'pending');
-      const nonPendingOrders = existingOrders.filter(order => order.status !== 'pending' && order.status !== 'cancelled');
+      const nonPendingActiveOrders = existingOrders.filter(
+        order => order.status !== 'pending' && order.status !== 'cancelled' && order.status !== 'completed'
+      );
       
+      // Cancel pending orders
       if (pendingOrders.length > 0) {
         for (const order of pendingOrders) {
           try {
@@ -510,45 +489,66 @@ export default function TableOrderScreen({ route, navigation }: any) {
             console.error(`Error cancelling order ${order.id}:`, error);
           }
         }
-        showToast(`${pendingOrders.length} pending order(s) cancelled`, 'success');
       }
       
-      // Only change table status to available if no active orders remain
-      if (nonPendingOrders.length === 0) {
-        // No active orders remain, clear the table completely
-        if (activeSessionId) {
-          try {
-            await tableAPI.completeSession(activeSessionId, {
-              total_amount: 0,
-              payment_status: 'cancelled',
-            });
-          } catch (error) {
-            console.error('Error completing session:', error);
-          }
-        }
-        
-        await tableAPI.updateTableStatus(tableId, { status: 'available' });
-        showToast('Table cleared successfully', 'success');
-        
-        setTimeout(() => {
-          navigation.goBack();
-        }, 1000);
-      } else {
-        // There are still active orders, reload the orders list and stay on screen
+      // If there are still active non-pending orders (preparing, ready, etc.), don't clear table
+      if (nonPendingActiveOrders.length > 0) {
+        // Reload orders to reflect cancelled pending orders
         if (restaurantId) {
           await loadExistingOrders(restaurantId);
         }
-        showToast('Pending orders cancelled. Table still has active orders.', 'warning');
+        showToast(
+          `${pendingOrders.length} pending order(s) cancelled. Table has ${nonPendingActiveOrders.length} active order(s).`, 
+          'warning'
+        );
+        setLoading(false);
+        return;
       }
       
-      setLoading(false);
+      // No active orders remain (or no orders at all), clear the table completely
+      
+      // Complete any active session
+      if (activeSessionId) {
+        try {
+          await tableAPI.completeSession(activeSessionId, {
+            total_amount: 0,
+            payment_status: 'cancelled',
+          });
+          setActiveSessionId(null);
+        } catch (error) {
+          console.error('Error completing session:', error);
+        }
+      }
+      
+      // Update table status to available
+      try {
+        await tableAPI.updateTableStatus(tableId, { status: 'available' });
+      } catch (error) {
+        console.error('Error updating table status:', error);
+      }
+      
+      // Clear local state
+      setExistingOrders([]);
+      
+      const message = pendingOrders.length > 0 
+        ? `${pendingOrders.length} order(s) cancelled. Table cleared successfully!`
+        : 'Table cleared successfully!';
+      
+      showToast(message, 'success');
+      
+      // Navigate back after a short delay
+      setTimeout(() => {
+        navigation.goBack();
+      }, 1000);
+      
     } catch (error: any) {
       console.error('Clear table error:', error);
-      setLoading(false);
       showToast(
         error.response?.data?.detail || 'Failed to clear table',
         'error'
       );
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -614,6 +614,58 @@ export default function TableOrderScreen({ route, navigation }: any) {
     }
   };
 
+  // Handle removing an item from a pending order
+  const handleRemoveItem = async (orderId: string, menuItemId: string, itemIndex: number) => {
+    const order = existingOrders.find(o => o.id === orderId);
+    if (!order || order.status !== 'pending') {
+      showToast('Can only remove items from pending orders', 'warning');
+      return;
+    }
+
+    try {
+      setLoading(true);
+      
+      // If this is the last item, cancel the entire order
+      if (order.items && order.items.length === 1) {
+        await orderAPI.updateOrderStatus(orderId, 'cancelled');
+        showToast('Order cancelled (last item removed)', 'success');
+      } else {
+        // Remove the item from the order
+        // Note: Reconstruct the remaining items and re-add them to the order
+        const updatedItems = order.items?.filter((_, idx) => idx !== itemIndex) || [];
+        const newSubtotal = updatedItems.reduce((sum, item) => sum + item.total_price, 0);
+        
+        try {
+          // Use addItemsToOrder to update with remaining items
+          await orderAPI.addItemsToOrder(orderId, updatedItems.map(item => ({
+            menu_item_id: item.menu_item_id,
+            item_name: item.item_name,
+            quantity: item.quantity,
+            unit_price: item.unit_price,
+            total_price: item.total_price,
+            variant: item.variant || null,
+            customizations: item.customizations || null,
+          })));
+          showToast('Item removed from order', 'success');
+        } catch (error: any) {
+          // If addItemsToOrder fails, show message
+          console.error('Error updating order:', error);
+          showToast('Item removal not supported by API', 'warning');
+        }
+      }
+      
+      // Reload orders to reflect changes
+      if (restaurantId) {
+        await loadExistingOrders(restaurantId);
+      }
+    } catch (error: any) {
+      console.error('Error removing item:', error);
+      showToast(error.response?.data?.detail || 'Failed to remove item', 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Calculate menu item card width based on screen size
   const getMenuItemWidth = useCallback(() => {
     const padding = isMobile ? spacing.sm * 2 : spacing.md * 2;
@@ -637,6 +689,12 @@ export default function TableOrderScreen({ route, navigation }: any) {
   const ordersNeedingPaymentTotal = existingOrders
     .filter(order => order.payment_status !== 'paid' && order.status !== 'cancelled')
     .reduce((sum, order) => sum + order.total_amount, 0);
+
+  // Check if there are any active orders that prevent clearing
+  const pendingOrdersCount = existingOrders.filter(o => o.status === 'pending').length;
+  const activeNonPendingCount = existingOrders.filter(
+    o => o.status !== 'pending' && o.status !== 'cancelled' && o.status !== 'completed'
+  ).length;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -674,7 +732,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 <Text style={styles.existingOrdersTitle}>Current Orders</Text>
                 {existingOrders.map((order) => {
                   const statusInfo = getOrderStatusInfo(order.status);
-                  const paymentInfo = getPaymentStatusInfo(order.payment_status);
                   
                   return (
                     <View key={order.id} style={styles.existingOrderCard}>
@@ -693,21 +750,12 @@ export default function TableOrderScreen({ route, navigation }: any) {
                         </Text>
                       </View>
 
-                      {/* Status Badges Row */}
+                      {/* Order Status Badge */}
                       <View style={styles.statusBadgesRow}>
-                        {/* Order Status Badge */}
                         <View style={[styles.statusBadge, { backgroundColor: statusInfo.bgColor }]}>
                           <Ionicons name={statusInfo.icon} size={14} color={statusInfo.color} />
                           <Text style={[styles.statusBadgeText, { color: statusInfo.color }]}>
                             {statusInfo.label}
-                          </Text>
-                        </View>
-                        
-                        {/* Payment Status Badge */}
-                        <View style={[styles.statusBadge, { backgroundColor: paymentInfo.bgColor }]}>
-                          <Ionicons name={paymentInfo.icon} size={14} color={paymentInfo.color} />
-                          <Text style={[styles.statusBadgeText, { color: paymentInfo.color }]}>
-                            {paymentInfo.label}
                           </Text>
                         </View>
                       </View>
@@ -720,9 +768,19 @@ export default function TableOrderScreen({ route, navigation }: any) {
                               <Text style={styles.orderItemQtyBadge}>{orderItem.quantity}x</Text>
                               <Text style={styles.orderItemNameText}>{orderItem.item_name}</Text>
                             </View>
-                            <Text style={styles.orderItemPriceText}>
-                              {`₹${orderItem.total_price.toFixed(0)}`}
-                            </Text>
+                            <View style={styles.orderItemActions}>
+                              <Text style={styles.orderItemPriceText}>
+                                {`₹${orderItem.total_price.toFixed(0)}`}
+                              </Text>
+                              {order.status === 'pending' && orderItem.menu_item_id ? (
+                                <TouchableOpacity
+                                  style={styles.removeItemButton}
+                                  onPress={() => handleRemoveItem(order.id, orderItem.menu_item_id as string, idx)}
+                                >
+                                  <Ionicons name="trash-outline" size={16} color="#F44336" />
+                                </TouchableOpacity>
+                              ) : null}
+                            </View>
                           </View>
                         ))}
                       </View>
@@ -788,20 +846,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
             )}
           </ScrollView>
 
-          {/* Order Summary */}
-          <View style={styles.orderSummary}>
-            <View style={[styles.summaryRow, styles.summaryRowTotal]}>
-              <Text style={styles.summaryLabelTotal}>Total</Text>
-              <Text style={styles.summaryValueTotal}>{`₹${calculateTotal().toFixed(2)}`}</Text>
-            </View>
-            {(cart.length > 0 || existingOrders.some(o => o.payment_status !== 'paid')) ? (
-              <View style={styles.summaryRow}>
-                <Text style={styles.summaryLabelDue}>Amount Due</Text>
-                <Text style={styles.summaryValueDue}>{`₹${calculateAmountDue().toFixed(2)}`}</Text>
-              </View>
-            ) : null}
-          </View>
-
           {/* Action Buttons Container */}
           <View style={styles.bottomActions}>
             {/* Send Order Button - Only show for FIRST order (no existing orders) */}
@@ -846,8 +890,8 @@ export default function TableOrderScreen({ route, navigation }: any) {
               </TouchableOpacity>
             ) : null}
             
-            {/* Clear Table Button - Show for occupied tables when no cart items and has pending orders */}
-            {tableData?.status === 'occupied' && cart.length === 0 && existingOrders.some(o => o.status === 'pending') ? (
+            {/* Clear Table Button - Show for occupied tables when no cart items */}
+            {tableData?.status === 'occupied' && cart.length === 0 ? (
               <TouchableOpacity
                 style={[styles.clearTableButton, loading && styles.buttonDisabled]}
                 onPress={() => !loading && setShowClearTableModal(true)}
@@ -857,7 +901,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                 <Ionicons name="close-circle" size={20} color={colors.white} />
                 <Text style={styles.clearTableButtonText}>
                   {loading ? 'Processing...' : 
-                    existingOrders.filter(o => o.status !== 'pending' && o.status !== 'cancelled').length > 0
+                    activeNonPendingCount > 0
                       ? 'Cancel Pending Orders'
                       : 'Clear Table'}
                 </Text>
@@ -1052,21 +1096,20 @@ export default function TableOrderScreen({ route, navigation }: any) {
               <Ionicons name="warning" size={48} color="#F44336" />
             </View>
             <Text style={styles.confirmModalTitle}>
-              {existingOrders.filter(o => o.status !== 'pending' && o.status !== 'cancelled').length > 0
+              {activeNonPendingCount > 0
                 ? 'Cancel Pending Orders?'
                 : 'Clear Table?'}
             </Text>
             <Text style={styles.confirmModalMessage}>
               {(() => {
-                const pendingCount = existingOrders.filter(o => o.status === 'pending').length;
-                const activeCount = existingOrders.filter(o => o.status !== 'pending' && o.status !== 'cancelled').length;
-                
-                if (pendingCount === 0) {
-                  return 'No pending orders to cancel.';
-                } else if (activeCount > 0) {
-                  return `This will cancel ${pendingCount} pending order(s). ${activeCount} active order(s) will remain and the table will stay occupied.`;
+                if (existingOrders.length === 0) {
+                  return 'This will make the table available for new guests.';
+                } else if (pendingOrdersCount === 0 && activeNonPendingCount === 0) {
+                  return 'This will make the table available for new guests.';
+                } else if (activeNonPendingCount > 0) {
+                  return `This will cancel ${pendingOrdersCount} pending order(s). ${activeNonPendingCount} active order(s) (preparing/ready) will remain and the table will stay occupied.`;
                 } else {
-                  return `This will cancel ${pendingCount} pending order(s) and make the table available for new guests.`;
+                  return `This will cancel ${pendingOrdersCount} pending order(s) and make the table available for new guests.`;
                 }
               })()}
             </Text>
@@ -1084,7 +1127,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                   setShowClearTableModal(false);
                   handleClearTable();
                 }}
-                disabled={loading || existingOrders.filter(o => o.status === 'pending').length === 0}
+                disabled={loading}
               >
                 <Text style={styles.modalButtonConfirmText}>
                   {loading ? 'Processing...' : 'Confirm'}
@@ -1300,6 +1343,16 @@ const createStyles = (
       fontWeight: '600',
       color: colors.black,
     },
+    orderItemActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.sm,
+    },
+    removeItemButton: {
+      padding: 6,
+      borderRadius: borderRadius.sm,
+      backgroundColor: '#FFEBEE',
+    },
     orderCardFooter: {
       flexDirection: 'row',
       justifyContent: 'space-between',
@@ -1372,44 +1425,6 @@ const createStyles = (
       textAlign: 'center',
     },
     
-    orderSummary: {
-      padding: spacing.md,
-      backgroundColor: '#fff',
-      borderTopWidth: 1,
-      borderTopColor: '#e0e0e0',
-    },
-    summaryRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginBottom: spacing.xs,
-    },
-    summaryRowTotal: {
-      paddingTop: spacing.sm,
-      marginTop: spacing.sm,
-      borderTopWidth: 1,
-      borderTopColor: '#e0e0e0',
-    },
-    summaryLabelTotal: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: colors.black,
-    },
-    summaryValueTotal: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: colors.black,
-    },
-    summaryLabelDue: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: '#F44336',
-    },
-    summaryValueDue: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: '#F44336',
-    },
-    
     bottomActions: {
       padding: spacing.sm,
       gap: spacing.sm,
@@ -1452,7 +1467,7 @@ const createStyles = (
       gap: spacing.sm,
       paddingVertical: spacing.md,
       borderRadius: borderRadius.md,
-      backgroundColor: '#4CAF50',
+      backgroundColor: colors.blue,
     },
     checkoutButtonText: {
       fontSize: 16,

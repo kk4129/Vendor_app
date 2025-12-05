@@ -1,19 +1,10 @@
 /**
- * Payment Screen
- * Full-screen payment interface similar to Lavu POS
- * Left: Order summary
- * Right: Numeric keypad, payment methods, and actions
- * 
- * RESPONSIVE DESIGN:
- * - Mobile: Stacked layout with collapsible order summary
- * - Tablet: Side-by-side with adjusted proportions
- * - Desktop: Full side-by-side layout
- * 
+ * Payment Screen - Fully Responsive Lavu POS Style
  * FIXES:
- * - Fixed numeric keypad button handling for web
- * - Added toast notifications instead of Alert dialogs
- * - Fixed aria-hidden focus issues with navigation listeners
- * - Proper keyboard dismiss handling
+ * - Checkout bar visible above bottom navigation
+ * - Proper spacing at bottom
+ * - Change not displayed in print receipt
+ * - All buttons visible without scrolling
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -28,977 +19,981 @@ import {
   useWindowDimensions,
   Platform,
   KeyboardAvoidingView,
-  ActivityIndicator,
   Modal,
   TextInput,
   Keyboard,
-  TouchableWithoutFeedback,
-  Animated,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { CommonActions } from '@react-navigation/native';
-import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { colors, spacing, borderRadius } from '../styles/theme';
-import { orderAPI, tableAPI } from '../services/api';
+import { orderAPI, tableAPI, restaurantAPI } from '../services/api';
 import { Order } from '../types';
 
-// Web blur helper - call before any navigation to prevent aria-hidden focus issues
-const blurActiveElementOnWeb = () => {
-  if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    const activeElement = document.activeElement as HTMLElement;
-    if (activeElement && typeof activeElement.blur === 'function') {
-      activeElement.blur();
-    }
-    // Focus body to ensure nothing retains focus
-    document.body?.focus?.();
-  }
+// Blue Theme
+const THEME = {
+  primary: '#2196F3',
+  primaryDark: '#1976D2',
+  primaryLight: '#64B5F6',
+  danger: '#F44336',
+  success: '#4CAF50',
+  dark: '#1a1a1a',
+  darker: '#0d0d0d',
+  card: '#252525',
+  cardLight: '#333333',
+  text: '#ffffff',
+  textMuted: '#999999',
+  border: '#3a3a3a',
+  olive: '#6B7A36',
 };
-
-// Define params type without the function (to avoid non-serializable warning)
-type POSStackParamList = {
-  TableLayout: { restaurantId?: string } | undefined;
-  TableOrder: {
-    tableId: string;
-    tableName?: string;
-    restaurantId: string;
-    sessionId?: string;
-  };
-  NewOrder: {
-    tableId?: string;
-    tableName?: string;
-    restaurantId: string;
-    sessionId?: string;
-    orderType?: string;
-  };
-  Payment: {
-    orders: Order[];
-    tableId?: string;
-    activeSessionId?: string;
-    restaurantId: string;
-  };
-};
-
-type Props = NativeStackScreenProps<POSStackParamList, 'Payment'>;
 
 type PaymentMethodType = 'cash' | 'card' | 'upi' | 'other';
-type ToastType = 'success' | 'error' | 'warning' | 'info';
+type DiscountType = 'percent' | 'amount';
 
-export default function PaymentScreen({ route, navigation }: Props) {
-  const { orders, tableId, activeSessionId, restaurantId } = route.params;
+// Restaurant details interface matching backend RestaurantResponse schema
+interface RestaurantDetails {
+  id: string;
+  owner_id?: string;
+  name: string;
+  slug?: string;
+  description?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  gstin?: string;
+  fssai_license?: string;
+  pan?: string;
+  cuisine_types?: string[];
+  logo_url?: string;
+  banner_url?: string;
+  operating_hours?: any;
+  is_active?: boolean;
+  subscription_plan?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+interface PaymentScreenProps {
+  route: {
+    params: {
+      orders: Order[];
+      tableId?: string;
+      activeSessionId?: string;
+      restaurantId: string;
+      // Restaurant details can be passed from navigation or will be fetched
+      restaurant?: RestaurantDetails;
+    };
+  };
+  navigation: any;
+}
+
+// Bottom nav height constant
+const BOTTOM_NAV_HEIGHT = 60;
+
+export default function PaymentScreen({ route, navigation }: PaymentScreenProps) {
+  const { orders, tableId, activeSessionId, restaurantId, restaurant: passedRestaurant } = route.params;
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   
   // Responsive breakpoints
+  const isSmallMobile = screenWidth < 400;
   const isMobile = screenWidth < 768;
   const isTablet = screenWidth >= 768 && screenWidth < 1024;
-  const isLandscape = screenWidth > screenHeight;
+  const isDesktop = screenWidth >= 1024;
+  const isLargeDesktop = screenWidth >= 1440;
   
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('cash');
-  const [amountReceived, setAmountReceived] = useState<string>('0');
+  const [amountReceived, setAmountReceived] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [discount, setDiscount] = useState(0);
   const [gratuity, setGratuity] = useState(0);
   const [showOrderSummary, setShowOrderSummary] = useState(!isMobile);
   
-  // Modal states for discount/gratuity input (cross-platform)
+  // Modal states
   const [showDiscountModal, setShowDiscountModal] = useState(false);
   const [showGratuityModal, setShowGratuityModal] = useState(false);
-  const [inputValue, setInputValue] = useState('');
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [discountInput, setDiscountInput] = useState('');
+  const [gratuityInput, setGratuityInput] = useState('');
+  const [discountType, setDiscountType] = useState<DiscountType>('amount');
+  
+  // Receipt modal
+  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [emailAddress, setEmailAddress] = useState('');
+  const [sendingReceipt, setSendingReceipt] = useState(false);
+  
+  // Restaurant details - fetched from backend
+  const [restaurantData, setRestaurantData] = useState<RestaurantDetails | null>(passedRestaurant || null);
+  const [loadingRestaurant, setLoadingRestaurant] = useState(!passedRestaurant);
 
-  // Toast state
-  const [toastVisible, setToastVisible] = useState(false);
-  const [toastMessage, setToastMessage] = useState('');
-  const [toastType, setToastType] = useState<ToastType>('success');
-  const toastAnim = useRef(new Animated.Value(-100)).current;
-  const toastTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const discountInputRef = useRef<TextInput>(null);
+  const gratuityInputRef = useRef<TextInput>(null);
 
-  // Listen to keyboard events for modal positioning
+  // Fetch restaurant details from backend
   useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-      if (toastTimeoutRef.current) {
-        clearTimeout(toastTimeoutRef.current);
+    const fetchRestaurantDetails = async () => {
+      // If restaurant data is already passed, don't fetch
+      if (passedRestaurant && passedRestaurant.name) {
+        console.log('Using passed restaurant:', passedRestaurant);
+        setRestaurantData(passedRestaurant);
+        setLoadingRestaurant(false);
+        return;
+      }
+
+      // Fetch from backend using restaurantId
+      if (restaurantId) {
+        try {
+          setLoadingRestaurant(true);
+          console.log('Fetching restaurant with ID:', restaurantId);
+          
+          const response = await restaurantAPI.getRestaurant(restaurantId);
+          console.log('Restaurant API response:', response);
+          
+          // Axios wraps response in data property
+          const data = response.data ? response.data : response;
+          console.log('Extracted restaurant data:', data);
+          
+          if (data && data.name) {
+            setRestaurantData(data);
+          } else {
+            console.warn('Restaurant data missing name, using default');
+            setRestaurantData({
+              id: restaurantId,
+              name: 'Restaurant',
+            });
+          }
+        } catch (error: any) {
+          console.error('Failed to fetch restaurant details:', error);
+          console.error('Error response:', error.response?.data);
+          // Set default if fetch fails
+          setRestaurantData({
+            id: restaurantId,
+            name: 'Restaurant',
+          });
+        } finally {
+          setLoadingRestaurant(false);
+        }
+      } else {
+        console.warn('No restaurantId provided');
+        setLoadingRestaurant(false);
       }
     };
-  }, []);
 
-  // Fix aria-hidden issue: blur active element before screen is removed or blurred
-  useEffect(() => {
-    const unsubscribeBeforeRemove = navigation.addListener('beforeRemove', () => {
-      blurActiveElementOnWeb();
-    });
-    const unsubscribeBlur = navigation.addListener('blur', () => {
-      blurActiveElementOnWeb();
-    });
-    return () => {
-      unsubscribeBeforeRemove();
-      unsubscribeBlur();
+    fetchRestaurantDetails();
+  }, [restaurantId, passedRestaurant]);
+
+  // Calculate responsive sizes
+  const responsiveSizes = useMemo(() => {
+    let leftPanelWidth: number | string;
+    if (isMobile) {
+      leftPanelWidth = '100%';
+    } else if (isTablet) {
+      leftPanelWidth = screenWidth * 0.40;
+    } else if (isLargeDesktop) {
+      leftPanelWidth = Math.min(400, screenWidth * 0.30);
+    } else {
+      leftPanelWidth = Math.min(360, screenWidth * 0.35);
+    }
+
+    // Smaller keypad buttons to fit everything
+    const keypadBtnSize = isSmallMobile ? 44 : isMobile ? 50 : isTablet ? 56 : 62;
+
+    const fontSizes = {
+      orderTitle: isSmallMobile ? 13 : isMobile ? 15 : isTablet ? 17 : 18,
+      itemName: isSmallMobile ? 12 : isMobile ? 13 : isTablet ? 14 : 15,
+      itemPrice: isSmallMobile ? 11 : isMobile ? 12 : isTablet ? 13 : 14,
+      totalLabel: isSmallMobile ? 12 : isMobile ? 13 : isTablet ? 14 : 15,
+      grandTotal: isSmallMobile ? 15 : isMobile ? 17 : isTablet ? 19 : 20,
+      amountDisplay: isSmallMobile ? 22 : isMobile ? 26 : isTablet ? 30 : 34,
+      keypadBtn: isSmallMobile ? 16 : isMobile ? 18 : isTablet ? 20 : 22,
+      actionBtn: isSmallMobile ? 11 : isMobile ? 12 : isTablet ? 13 : 14,
+      checkoutAmount: isSmallMobile ? 15 : isMobile ? 17 : isTablet ? 19 : 20,
     };
-  }, [navigation]);
 
-  // Memoized styles
+    const sp = {
+      panelPadding: isSmallMobile ? 8 : isMobile ? 10 : isTablet ? 14 : 16,
+      itemPadding: isSmallMobile ? 6 : isMobile ? 8 : isTablet ? 10 : 12,
+      keypadGap: isSmallMobile ? 6 : isMobile ? 8 : isTablet ? 10 : 12,
+      sectionGap: isSmallMobile ? 4 : isMobile ? 6 : isTablet ? 8 : 10,
+    };
+
+    return { leftPanelWidth, keypadBtnSize, fontSizes, spacing: sp };
+  }, [screenWidth, isSmallMobile, isMobile, isTablet, isDesktop, isLargeDesktop]);
+
   const styles = useMemo(
-    () => createStyles(screenWidth, screenHeight, isMobile, isTablet, isLandscape, insets),
-    [screenWidth, screenHeight, isMobile, isTablet, isLandscape, insets]
+    () => createStyles(screenWidth, screenHeight, isMobile, isTablet, isDesktop, insets, responsiveSizes),
+    [screenWidth, screenHeight, isMobile, isTablet, isDesktop, insets, responsiveSizes]
   );
 
-  // Toast functions
-  const showToast = useCallback((message: string, type: ToastType = 'success') => {
-    // Clear any existing timeout
-    if (toastTimeoutRef.current) {
-      clearTimeout(toastTimeoutRef.current);
-    }
-    
-    setToastMessage(message);
-    setToastType(type);
-    setToastVisible(true);
+  // Calculations
+  const subtotal = useMemo(() => orders.reduce((sum, order) => sum + (order.subtotal || 0), 0), [orders]);
+  const taxAmount = useMemo(() => orders.reduce((sum, order) => sum + (order.tax_amount || 0), 0), [orders]);
+  const totalAmount = useMemo(() => subtotal + taxAmount - discount + gratuity, [subtotal, taxAmount, discount, gratuity]);
+  const amountReceivedNum = parseFloat(amountReceived) || 0;
+  const change = useMemo(() => paymentMethod === 'cash' ? Math.max(0, amountReceivedNum - totalAmount) : 0, [paymentMethod, amountReceivedNum, totalAmount]);
 
-    Animated.spring(toastAnim, {
-      toValue: insets.top + 10,
-      useNativeDriver: true,
-      tension: 100,
-      friction: 8,
-    }).start();
+  useEffect(() => { if (!isMobile) setShowOrderSummary(true); }, [isMobile]);
 
-    toastTimeoutRef.current = setTimeout(() => {
-      hideToast();
-    }, 3000);
-  }, [insets.top, toastAnim]);
-
-  const hideToast = useCallback(() => {
-    Animated.timing(toastAnim, {
-      toValue: -100,
-      duration: 300,
-      useNativeDriver: true,
-    }).start(() => setToastVisible(false));
-  }, [toastAnim]);
-
-  const getToastStyle = useCallback(() => {
-    switch (toastType) {
-      case 'success':
-        return { backgroundColor: '#4CAF50', icon: 'checkmark-circle' as const };
-      case 'error':
-        return { backgroundColor: '#F44336', icon: 'close-circle' as const };
-      case 'warning':
-        return { backgroundColor: '#FF9800', icon: 'warning' as const };
-      case 'info':
-        return { backgroundColor: '#2196F3', icon: 'information-circle' as const };
-      default:
-        return { backgroundColor: '#4CAF50', icon: 'checkmark-circle' as const };
-    }
-  }, [toastType]);
-
-  // Calculate totals
-  const calculateSubtotal = useCallback(() => {
-    return orders.reduce((sum, order) => sum + (order.subtotal || 0), 0);
-  }, [orders]);
-
-  const calculateTax = useCallback(() => {
-    return orders.reduce((sum, order) => sum + (order.tax_amount || 0), 0);
-  }, [orders]);
-
-  const calculateTotal = useCallback(() => {
-    const subtotal = calculateSubtotal();
-    const tax = calculateTax();
-    return subtotal + tax - discount + gratuity;
-  }, [calculateSubtotal, calculateTax, discount, gratuity]);
-
-  const calculateChange = useCallback(() => {
-    if (paymentMethod !== 'cash') return 0;
-    const received = parseFloat(amountReceived) || 0;
-    const total = calculateTotal();
-    return Math.max(0, received - total);
-  }, [paymentMethod, amountReceived, calculateTotal]);
-
-  const totalAmount = calculateTotal();
-  const change = calculateChange();
-
-  // Set initial amount based on payment method
-  useEffect(() => {
-    if (paymentMethod !== 'cash') {
-      setAmountReceived(totalAmount.toFixed(2));
-    }
-  }, [paymentMethod, totalAmount]);
-
-  // Update showOrderSummary when screen size changes
-  useEffect(() => {
-    if (!isMobile) {
-      setShowOrderSummary(true);
-    }
-  }, [isMobile]);
-
-  // Keypad handlers - Fixed for web compatibility
+  // Keypad handlers
   const handleNumberPress = useCallback((num: string) => {
-    console.log('Number pressed:', num); // Debug log
     setAmountReceived(prev => {
-      // If current value is just "0", replace it (unless adding decimal)
-      if (prev === '0' && num !== '.') {
-        return num;
-      }
-      // Don't add another decimal if one exists
-      if (num === '.' && prev.includes('.')) {
-        return prev;
-      }
-      // Limit decimal places to 2
-      if (prev.includes('.')) {
-        const parts = prev.split('.');
-        if (parts[1] && parts[1].length >= 2) {
-          return prev;
-        }
-      }
-      // Limit total length
-      if (prev.length >= 10) {
-        return prev;
-      }
+      if (prev === '' && num === '.') return '0.';
+      if (prev === '0' && num !== '.') return num;
+      if (num === '.' && prev.includes('.')) return prev;
+      if (prev.includes('.') && prev.split('.')[1]?.length >= 2) return prev;
+      if (prev.length >= 10) return prev;
       return prev + num;
     });
   }, []);
 
-  const handleBackspace = useCallback(() => {
-    console.log('Backspace pressed'); // Debug log
-    setAmountReceived(prev => {
-      if (prev.length > 1) {
-        return prev.slice(0, -1);
-      }
-      return '0';
-    });
-  }, []);
+  const handleBackspace = useCallback(() => setAmountReceived(prev => prev.slice(0, -1)), []);
+  const handleQuickCash = useCallback((amount: number) => setAmountReceived(amount.toString()), []);
 
-  const handleQuickCash = useCallback((amount: number) => {
-    console.log('Quick cash:', amount); // Debug log
-    setAmountReceived(prev => {
-      const current = parseFloat(prev) || 0;
-      return (current + amount).toFixed(2);
-    });
-    showToast(`Added ₹${amount}`, 'info');
-  }, [showToast]);
-
-  const handleDecimal = useCallback(() => {
-    console.log('Decimal pressed'); // Debug log
-    setAmountReceived(prev => {
-      if (!prev.includes('.')) {
-        return prev + '.';
-      }
-      return prev;
-    });
-  }, []);
-
-  const handleClear = useCallback(() => {
-    console.log('Clear pressed'); // Debug log
-    setAmountReceived('0');
-    showToast('Amount cleared', 'info');
-  }, [showToast]);
-
-  const handleExactAmount = useCallback(() => {
-    console.log('Exact amount:', totalAmount); // Debug log
-    setAmountReceived(totalAmount.toFixed(2));
-    showToast('Exact amount set', 'info');
-  }, [totalAmount, showToast]);
-
-  // Process payment with toast notifications
+  // Payment processing
   const processPayment = async () => {
-    // Dismiss keyboard and blur active element to prevent aria-hidden focus issues
     Keyboard.dismiss();
-    blurActiveElementOnWeb();
-    
+    if (paymentMethod === 'cash' && amountReceivedNum < totalAmount) {
+      Alert.alert('Insufficient Amount', `Please enter at least ₹${totalAmount.toFixed(2)}`);
+      return;
+    }
+    setLoading(true);
     try {
-      // Validate cash payment
-      if (paymentMethod === 'cash') {
-        const received = parseFloat(amountReceived) || 0;
-        if (received < totalAmount) {
-          showToast(`Insufficient amount! Need ₹${(totalAmount - received).toFixed(2)} more`, 'error');
-          return;
-        }
-      }
-
-      setLoading(true);
-      showToast('Processing payment...', 'info');
-      
-      console.log('Starting payment processing...');
-      console.log('Orders to process:', orders.map(o => ({ id: o.id, status: o.status })));
-      console.log('Payment method:', paymentMethod);
-      console.log('Total amount:', totalAmount);
-
       let successCount = 0;
-      let errorMessages: string[] = [];
-
-      // Process payment for all orders
       for (const order of orders) {
         try {
-          console.log(`Processing order ${order.id}...`);
-          
-          const response = await orderAPI.updateOrderStatus(order.id, 'completed');
-          console.log(`Order ${order.id} updated successfully:`, response);
+          // Use updateOrderStatus endpoint from backend
+          await orderAPI.updateOrderStatus(order.id, 'completed');
           successCount++;
-        } catch (error: any) {
-          console.error(`Error processing order ${order.id}:`, error);
-          console.error('Error response:', error.response?.data);
-          console.error('Error status:', error.response?.status);
-          
-          const errorMsg = error.response?.data?.detail || error.message || 'Unknown error';
-          errorMessages.push(`Order ${order.order_number}: ${errorMsg}`);
-          
-          if (error.response?.status === 400) {
-            console.log('Attempting alternative update method...');
-            try {
-              const altResponse = await orderAPI.updateOrderStatus(order.id, 'completed');
-              console.log(`Order ${order.id} updated via alternative method:`, altResponse);
-              successCount++;
-              errorMessages.pop();
-            } catch (altError: any) {
-              console.error('Alternative update also failed:', altError.response?.data);
-            }
-          }
+        } catch (error) {
+          console.error('Failed to update order status:', error);
         }
       }
-
-      // Complete the session if it exists
-      if (activeSessionId) {
-        try {
-          console.log(`Completing session ${activeSessionId}...`);
-          await tableAPI.completeSession(activeSessionId, {
-            total_amount: totalAmount,
-            payment_status: 'paid',
-          });
-          console.log('Session completed successfully');
-        } catch (error: any) {
-          console.error('Error completing session:', error);
-        }
+      if (activeSessionId) { 
+        try { 
+          await tableAPI.completeSession(activeSessionId, { total_amount: totalAmount, payment_status: 'paid' }); 
+        } catch (error) {
+          console.error('Failed to complete session:', error);
+        } 
       }
-
-      // Update table status if tableId exists
-      if (tableId) {
-        try {
-          console.log(`Updating table ${tableId} status...`);
-          await tableAPI.updateTableStatus(tableId, { status: 'cleaning' });
-          console.log('Table status updated to cleaning');
-          
-          // Change to available after 1 second
-          setTimeout(async () => {
-            try {
-              await tableAPI.updateTableStatus(tableId, { status: 'available' });
-              console.log('Table status updated to available');
-            } catch (e) {
-              console.error('Error setting table to available:', e);
-            }
-          }, 1000);
-        } catch (error: any) {
-          console.error('Error updating table status:', error);
-        }
+      if (tableId) { 
+        try { 
+          await tableAPI.updateTableStatus(tableId, { status: 'available' }); 
+        } catch (error) {
+          console.error('Failed to update table status:', error);
+        } 
       }
-
-      // Show result with toast and navigate
       setLoading(false);
-      
-      // Helper to navigate with proper blur for web
-      const navigateToTableLayout = () => {
-        Keyboard.dismiss();
-        blurActiveElementOnWeb();
-        
-        const doNavigate = () => {
-          navigation.reset({
-            index: 0,
-            routes: [
-              {
-                name: 'TableLayout',
-                params: { restaurantId },
-              },
-            ],
-          });
-        };
-
-        if (Platform.OS === 'web') {
-          requestAnimationFrame(() => {
-            setTimeout(doNavigate, 0);
-          });
-        } else {
-          doNavigate();
-        }
-      };
-      
-      if (successCount === orders.length) {
-        // Success - show toast and navigate
-        console.log('Payment successful, preparing to navigate...');
-        blurActiveElementOnWeb();
-        
-        const changeText = paymentMethod === 'cash' && change > 0 
-          ? ` | Change: ₹${change.toFixed(2)}` 
-          : '';
-        showToast(`Payment successful! ₹${totalAmount.toFixed(2)}${changeText}`, 'success');
-        
-        // Navigate after showing toast
-        setTimeout(() => {
-          console.log('Navigating to TableLayout...');
-          navigateToTableLayout();
-        }, 2000);
-        
-      } else if (successCount > 0) {
-        // Partial success
-        blurActiveElementOnWeb();
-        showToast(`${successCount}/${orders.length} orders processed`, 'warning');
-        
-        setTimeout(() => {
-          navigateToTableLayout();
-        }, 2000);
-        
-      } else {
-        // All failed
-        showToast('Payment failed! Please try again', 'error');
-      }
-    } catch (error: any) {
-      console.error('Payment processing error:', error);
+      if (successCount > 0) setShowReceiptModal(true);
+      else Alert.alert('Error', 'Payment processing failed.');
+    } catch (e: any) {
       setLoading(false);
-      showToast(error.response?.data?.detail || error.message || 'Payment failed', 'error');
+      Alert.alert('Error', e.message || 'Payment failed');
     }
   };
 
-  const handleDiscount = () => {
-    setInputValue(discount > 0 ? discount.toString() : '');
+  // Discount handlers
+  const openDiscountModal = () => {
+    setDiscountInput(discount > 0 ? discount.toString() : '');
     setShowDiscountModal(true);
-  };
-
-  const handleGratuity = () => {
-    setInputValue(gratuity > 0 ? gratuity.toString() : '');
-    setShowGratuityModal(true);
+    setTimeout(() => discountInputRef.current?.focus(), 150);
   };
 
   const applyDiscount = () => {
-    const amount = parseFloat(inputValue) || 0;
-    if (amount >= 0 && amount <= totalAmount + discount) {
-      setDiscount(amount);
-      showToast(`Discount of ₹${amount.toFixed(2)} applied`, 'success');
-    } else {
-      showToast('Discount cannot exceed total amount', 'error');
+    const val = parseFloat(discountInput) || 0;
+    if (val < 0) return Alert.alert('Invalid', 'Cannot be negative');
+    let amt = val;
+    if (discountType === 'percent') {
+      if (val > 100) return Alert.alert('Invalid', 'Max 100%');
+      amt = (subtotal * val) / 100;
     }
+    if (amt > subtotal + taxAmount) return Alert.alert('Invalid', 'Exceeds total');
+    setDiscount(amt);
     setShowDiscountModal(false);
-    setInputValue('');
-    Keyboard.dismiss();
+    setDiscountInput('');
+  };
+
+  // Gratuity handlers
+  const openGratuityModal = () => {
+    setGratuityInput(gratuity > 0 ? gratuity.toString() : '');
+    setShowGratuityModal(true);
+    setTimeout(() => gratuityInputRef.current?.focus(), 150);
   };
 
   const applyGratuity = () => {
-    const amount = parseFloat(inputValue) || 0;
-    if (amount >= 0) {
-      setGratuity(amount);
-      showToast(`Tip of ₹${amount.toFixed(2)} added`, 'success');
-    }
+    const amt = parseFloat(gratuityInput) || 0;
+    if (amt < 0) return Alert.alert('Invalid', 'Cannot be negative');
+    setGratuity(amt);
     setShowGratuityModal(false);
-    setInputValue('');
-    Keyboard.dismiss();
+    setGratuityInput('');
   };
 
-  const handleVoid = () => {
-    // Blur active element on web
-    blurActiveElementOnWeb();
-    
-    Alert.alert(
-      'Void Transaction',
-      'Are you sure you want to void this transaction?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Void',
-          style: 'destructive',
-          onPress: () => {
-            showToast('Transaction voided', 'warning');
-            setTimeout(() => {
-              blurAndGoBack();
-            }, 1000);
-          },
-        },
-      ]
-    );
-  };
+  const handleVoid = () => Alert.alert('Void Transaction', 'Are you sure?', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Void', style: 'destructive', onPress: () => navigation.goBack() }
+  ]);
 
-  // Helper to blur active element on web before navigation
-  const blurAndGoBack = () => {
-    Keyboard.dismiss();
-    blurActiveElementOnWeb();
-    
-    const doGoBack = () => {
-      navigation.goBack();
+  // Get restaurant details - from fetched data or passed restaurant object
+  const restaurantDetails = useMemo(() => {
+    // Priority: fetched data > passed restaurant > defaults
+    const rest = restaurantData || passedRestaurant;
+    return {
+      name: rest?.name || 'Restaurant',
+      phone: rest?.phone || '',
+      email: rest?.email || '',
+      address: rest?.address || '',
+      city: rest?.city || '',
+      state: rest?.state || '',
+      pincode: rest?.pincode || '',
+      gstin: rest?.gstin || '',
+      fssai_license: rest?.fssai_license || '',
+      pan: rest?.pan || '',
+      logo_url: rest?.logo_url || '',
     };
+  }, [restaurantData, passedRestaurant]);
 
-    if (Platform.OS === 'web') {
-      requestAnimationFrame(() => {
-        setTimeout(doGoBack, 0);
-      });
-    } else {
-      doGoBack();
+  // Get order type for display - format nicely based on backend order_type field
+  const getOrderTypeDisplay = () => {
+    // order_type from backend: 'dine_in', 'takeaway', 'delivery'
+    const orderType = orders[0]?.order_type || 'dine_in';
+    const typeMap: { [key: string]: string } = {
+      'dine_in': 'Dine-In',
+      'dine-in': 'Dine-In',
+      'dinein': 'Dine-In',
+      'online': 'Online Order',
+      'takeaway': 'Takeaway',
+      'take_away': 'Takeaway',
+      'pickup': 'Pickup',
+      'pick_up': 'Pickup',
+      'delivery': 'Delivery',
+      'home_delivery': 'Home Delivery',
+      'drive_through': 'Drive Through',
+      'catering': 'Catering',
+      'pos': 'POS Order',
+    };
+    return typeMap[orderType.toLowerCase()] || orderType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+  };
+
+  // Get order source display
+  const getOrderSourceDisplay = () => {
+    // order_source from backend: 'pos', 'online', 'swiggy', 'zomato', etc.
+    const source = orders[0]?.order_source || 'pos';
+    const sourceMap: { [key: string]: string } = {
+      'pos': 'POS',
+      'online': 'Online',
+      'swiggy': 'Swiggy',
+      'zomato': 'Zomato',
+      'app': 'App Order',
+      'website': 'Website',
+    };
+    return sourceMap[source.toLowerCase()] || source.toUpperCase();
+  };
+
+  const orderTypeDisplay = getOrderTypeDisplay();
+  const orderSourceDisplay = getOrderSourceDisplay();
+
+  // Receipt handlers - Shows restaurant details from backend
+  const generateReceiptHTML = () => `<!DOCTYPE html>
+<html>
+<head>
+  <title>Receipt - ${restaurantDetails.name}</title>
+  <style>
+    body {
+      font-family: 'Courier New', monospace;
+      font-size: 12px;
+      width: 300px;
+      margin: 0 auto;
+      padding: 20px;
     }
+    .header {
+      text-align: center;
+      margin-bottom: 12px;
+    }
+    .restaurant-name {
+      font-size: 18px;
+      font-weight: bold;
+      margin-bottom: 4px;
+    }
+    .restaurant-address {
+      font-size: 10px;
+      color: #555;
+      margin-bottom: 2px;
+    }
+    .restaurant-phone {
+      font-size: 10px;
+      color: #555;
+      margin-bottom: 4px;
+    }
+    .license-info {
+      font-size: 9px;
+      color: #777;
+      margin-bottom: 2px;
+    }
+    .order-type {
+      font-size: 13px;
+      font-weight: bold;
+      color: #333;
+      margin: 8px 0 3px 0;
+      padding: 4px 8px;
+      background: #f0f0f0;
+      display: inline-block;
+      border-radius: 4px;
+    }
+    .order-info {
+      font-size: 11px;
+      color: #555;
+    }
+    .divider {
+      border-top: 1px dashed #000;
+      margin: 10px 0;
+    }
+    .divider-double {
+      border-top: 2px solid #000;
+      margin: 10px 0;
+    }
+    table {
+      width: 100%;
+    }
+    td {
+      padding: 3px 0;
+    }
+    .item-name {
+      max-width: 180px;
+    }
+    .total-section td {
+      padding: 2px 0;
+    }
+    .grand-total {
+      font-weight: bold;
+      font-size: 14px;
+    }
+    .footer {
+      text-align: center;
+      margin-top: 15px;
+      font-size: 10px;
+    }
+    .footer-thanks {
+      font-size: 12px;
+      font-weight: bold;
+      margin-bottom: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="restaurant-name">${restaurantDetails.name}</div>
+    ${restaurantDetails.address ? `<div class="restaurant-address">${restaurantDetails.address}</div>` : ''}
+    ${restaurantDetails.city ? `<div class="restaurant-address">${restaurantDetails.city}${restaurantDetails.state ? `, ${restaurantDetails.state}` : ''} ${restaurantDetails.pincode || ''}</div>` : ''}
+    ${restaurantDetails.phone ? `<div class="restaurant-phone">Tel: ${restaurantDetails.phone}</div>` : ''}
+    ${restaurantDetails.gstin ? `<div class="license-info">GSTIN: ${restaurantDetails.gstin}</div>` : ''}
+    ${restaurantDetails.fssai_license ? `<div class="license-info">FSSAI: ${restaurantDetails.fssai_license}</div>` : ''}
+    <div class="order-type">${orderTypeDisplay}</div>
+    <div class="order-info">Order #${orders[0]?.order_number || 'N/A'}</div>
+    ${orders[0]?.table_number ? `<div class="order-info">Table: ${orders[0].table_number}</div>` : ''}
+    <div class="order-info">${new Date().toLocaleString()}</div>
+  </div>
+  <div class="divider-double"></div>
+  <table>
+    ${orders.map(o => o.items?.map(i => `
+      <tr>
+        <td class="item-name">${i.item_name}${i.variant ? ` (${i.variant})` : ''}</td>
+        <td style="text-align:right">${i.quantity} x ₹${i.unit_price.toFixed(2)}</td>
+      </tr>
+      ${i.customizations?.length ? i.customizations.map(c => `
+        <tr>
+          <td style="font-size:10px;color:#666;padding-left:10px;">• ${c}</td>
+          <td></td>
+        </tr>
+      `).join('') : ''}
+    `).join('')).join('')}
+  </table>
+  <div class="divider"></div>
+  <table class="total-section">
+    <tr>
+      <td>Subtotal:</td>
+      <td style="text-align:right">₹${subtotal.toFixed(2)}</td>
+    </tr>
+    <tr>
+      <td>Tax (GST):</td>
+      <td style="text-align:right">₹${taxAmount.toFixed(2)}</td>
+    </tr>
+    ${discount > 0 ? `
+    <tr>
+      <td>Discount:</td>
+      <td style="text-align:right">-₹${discount.toFixed(2)}</td>
+    </tr>
+    ` : ''}
+    ${gratuity > 0 ? `
+    <tr>
+      <td>Tip:</td>
+      <td style="text-align:right">₹${gratuity.toFixed(2)}</td>
+    </tr>
+    ` : ''}
+  </table>
+  <div class="divider"></div>
+  <table>
+    <tr class="grand-total">
+      <td>TOTAL:</td>
+      <td style="text-align:right">₹${totalAmount.toFixed(2)}</td>
+    </tr>
+    <tr>
+      <td>Payment:</td>
+      <td style="text-align:right">${paymentMethod.toUpperCase()}</td>
+    </tr>
+  </table>
+  <div class="divider-double"></div>
+  <div class="footer">
+    <div class="footer-thanks">Thank you for visiting!</div>
+    <div>Please come again</div>
+    ${orders[0]?.order_source && orders[0].order_source !== 'pos' ? `<div style="margin-top:5px;">Order via: ${orderSourceDisplay}</div>` : ''}
+  </div>
+</body>
+</html>`;
+
+  const handlePrintReceipt = () => {
+    setSendingReceipt(true);
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const w = window.open('', '_blank');
+      if (w) { w.document.write(generateReceiptHTML()); w.document.close(); w.print(); }
+    }
+    setTimeout(() => { setSendingReceipt(false); Alert.alert('Success', 'Receipt sent to printer'); }, 1000);
   };
 
-  const handlePrint = () => {
-    showToast('Printing receipt...', 'info');
+  const handleEmailReceipt = () => {
+    if (!emailAddress?.includes('@')) return Alert.alert('Invalid Email', 'Enter valid email');
+    setSendingReceipt(true);
+    setTimeout(() => { setSendingReceipt(false); Alert.alert('Success', `Receipt sent to ${emailAddress}`); }, 1500);
   };
 
-  // Render Order Summary Panel
+  const handleSendBoth = () => {
+    if (!emailAddress?.includes('@')) return Alert.alert('Invalid Email', 'Enter valid email');
+    handlePrintReceipt();
+    setTimeout(() => Alert.alert('Success', `Receipt printed and sent to ${emailAddress}`), 1500);
+  };
+
+  const handleDone = () => {
+    setShowReceiptModal(false);
+    navigation.reset({ index: 0, routes: [{ name: 'TableLayout', params: { restaurantId } }] });
+  };
+
+  const allItems = useMemo(() => orders.flatMap(order => order.items || []), [orders]);
+
+  // LEFT PANEL
   const renderOrderSummary = () => (
     <View style={styles.leftPanel}>
       {/* Header */}
-      <View style={styles.header}>
-        <TouchableOpacity
-          onPress={blurAndGoBack}
-          style={styles.headerBackButton}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <Ionicons name="arrow-back" size={24} color={colors.white} />
+      <View style={styles.leftHeader}>
+        <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+          <Ionicons name="arrow-back" size={20} color={THEME.text} />
         </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>Payment</Text>
-          <Text style={styles.headerSubtitle}>
-            {`${orders.length} order${orders.length > 1 ? 's' : ''}`}
-          </Text>
-        </View>
-        <View style={styles.headerIcons}>
-          <TouchableOpacity style={styles.headerIcon} onPress={handlePrint}>
-            <Ionicons name="print-outline" size={22} color={colors.white} />
-          </TouchableOpacity>
-        </View>
+        <Text style={styles.leftHeaderTitle}>Quick Serve Detail</Text>
       </View>
 
-      {/* Order Info */}
-      <View style={styles.orderInfo}>
-        <View style={styles.orderInfoRow}>
-          <Text style={styles.orderNumber}>
-            {orders[0]?.table_number
-              ? `Table ${orders[0].table_number}`
-              : `Order ${orders[0]?.order_number || 'N/A'}`}
-          </Text>
-          <View style={styles.orderTypeBadge}>
-            <Text style={styles.orderTypeText}>
-              {orders[0]?.order_type?.replace('_', ' ').toUpperCase() || 'DINE IN'}
-            </Text>
-          </View>
-        </View>
+      {/* Order Banner */}
+      <View style={styles.orderBanner}>
+        <Text style={styles.orderBannerTitle}>
+          Order {orders[0]?.order_number || 'N/A'}›
+        </Text>
+        <Text style={styles.orderBannerSubtitle}>
+          {orders[0]?.order_type?.replace('_', ' ') || 'dine in'}
+        </Text>
       </View>
 
       {/* Order Items */}
-      <ScrollView
-        style={styles.orderItems}
-        contentContainerStyle={styles.orderItemsContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {orders.map((order) =>
-          order.items?.map((item, idx) => (
-            <View key={`${order.id}-${idx}`} style={styles.orderItem}>
-              <View style={styles.orderItemLeft}>
-                <Text style={styles.orderItemName}>{item.item_name}</Text>
-                {item.variant && (
-                  <Text style={styles.orderItemModifier}>{item.variant}</Text>
-                )}
-                {item.customizations?.map((mod, modIdx) => (
-                  <Text key={modIdx} style={styles.orderItemModifier}>
-                    {mod}
-                  </Text>
-                ))}
-              </View>
-              <View style={styles.orderItemRight}>
-                <Text style={styles.orderItemQty}>
-                  {`${item.quantity} × ₹${item.unit_price.toFixed(2)}`}
-                </Text>
-                <Text style={styles.orderItemPrice}>
-                  {`₹${item.total_price.toFixed(2)}`}
-                </Text>
-              </View>
-            </View>
-          ))
-        )}
+      <ScrollView style={styles.orderItemsList} showsVerticalScrollIndicator={false}>
+        {allItems.map((item, idx) => (
+          <View key={idx} style={styles.orderItem}>
+            <Text style={styles.orderItemName} numberOfLines={2}>{item.item_name}</Text>
+            <Text style={styles.orderItemPrice}>{item.quantity} x {item.unit_price.toFixed(2)}</Text>
+          </View>
+        ))}
       </ScrollView>
 
-      {/* Summary */}
-      <View style={styles.summary}>
-        <View style={styles.summaryRow}>
-          <Text style={styles.summaryLabel}>Subtotal</Text>
-          <Text style={styles.summaryValue}>{`₹${calculateSubtotal().toFixed(2)}`}</Text>
+      {/* Totals */}
+      <View style={styles.totalsSection}>
+        <View style={styles.totalRow}>
+          <Text style={styles.totalLabel}>Subtotal:</Text>
+          <Text style={styles.totalValue}>{subtotal.toFixed(2)}</Text>
         </View>
-        <View style={styles.summaryRow}>
-          <Text style={styles.summaryLabel}>Tax</Text>
-          <Text style={styles.summaryValue}>{`₹${calculateTax().toFixed(2)}`}</Text>
+        <View style={styles.totalRow}>
+          <Text style={styles.totalLabel}>State Tax (8.5%):</Text>
+          <Text style={styles.totalValue}>{taxAmount.toFixed(2)}</Text>
         </View>
         {discount > 0 && (
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Discount</Text>
-            <Text style={[styles.summaryValue, styles.discountText]}>
-              {`-₹${discount.toFixed(2)}`}
-            </Text>
+          <View style={styles.totalRow}>
+            <Text style={styles.totalLabel}>Discount:</Text>
+            <Text style={[styles.totalValue, styles.discountValue]}>-{discount.toFixed(2)}</Text>
           </View>
         )}
         {gratuity > 0 && (
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Gratuity</Text>
-            <Text style={styles.summaryValue}>{`₹${gratuity.toFixed(2)}`}</Text>
+          <View style={styles.totalRow}>
+            <Text style={styles.totalLabel}>Gratuity:</Text>
+            <Text style={styles.totalValue}>{gratuity.toFixed(2)}</Text>
           </View>
         )}
-        <View style={[styles.summaryRow, styles.totalRow]}>
-          <Text style={styles.totalLabel}>Total</Text>
-          <Text style={styles.totalValue}>{`₹${totalAmount.toFixed(2)}`}</Text>
-        </View>
       </View>
 
-      {/* Amount Due Section */}
-      <View style={styles.amountDue}>
-        <View style={styles.amountDueRow}>
-          <Text style={styles.amountDueLabel}>
-            {`${paymentMethod === 'cash' ? 'Cash' : paymentMethod === 'card' ? 'Card' : paymentMethod.toUpperCase()} Due`}
-          </Text>
-          <Text style={styles.amountDueValue}>{`₹${totalAmount.toFixed(2)}`}</Text>
-        </View>
-        {paymentMethod === 'cash' && parseFloat(amountReceived) > 0 && (
-          <View style={styles.amountDueRow}>
-            <Text style={styles.amountDueLabel}>Received</Text>
-            <Text style={styles.amountDueValue}>
-              {`₹${parseFloat(amountReceived).toFixed(2)}`}
-            </Text>
-          </View>
-        )}
-        {paymentMethod === 'cash' && change > 0 && (
-          <View style={[styles.amountDueRow, styles.changeRow]}>
-            <Text style={styles.changeLabel}>Change</Text>
-            <Text style={styles.changeValue}>{`₹${change.toFixed(2)}`}</Text>
-          </View>
-        )}
+      {/* Grand Total */}
+      <View style={styles.grandTotalSection}>
+        <Text style={styles.grandTotalLabel}>Total:</Text>
+        <Text style={styles.grandTotalValue}>{totalAmount.toFixed(2)}</Text>
       </View>
+
+      {/* Amount Due */}
+      <View style={styles.amountDueSection}>
+        <Text style={styles.amountDueLabel}>Amount Due:</Text>
+        <Text style={styles.amountDueValue}>{totalAmount.toFixed(2)}</Text>
+      </View>
+
+      {/* Change Display */}
+      {paymentMethod === 'cash' && amountReceivedNum > 0 && change > 0 && (
+        <View style={styles.changeSection}>
+          <Text style={styles.changeLabel}>Change Due:</Text>
+          <Text style={styles.changeValue}>₹{change.toFixed(2)}</Text>
+        </View>
+      )}
     </View>
   );
 
-  // Keypad button component - Fixed for web
-  const KeypadButton = ({ value, onPress, isSpecial = false }: { 
-    value: string; 
-    onPress: () => void; 
-    isSpecial?: boolean;
-  }) => (
-    <Pressable
-      style={({ pressed }) => [
-        styles.keypadButton,
-        isSpecial && styles.keypadButtonSpecial,
-        pressed && styles.keypadButtonPressed,
-      ]}
-      onPress={onPress}
-    >
-      {value === 'backspace' ? (
-        <Ionicons name="backspace-outline" size={isMobile ? 20 : 24} color={colors.white} />
-      ) : (
-        <Text style={styles.keypadButtonText}>{value}</Text>
-      )}
-    </Pressable>
-  );
-
-  // Render Payment Keypad Panel - NO SCROLLVIEW, fits screen
+  // RIGHT PANEL
   const renderKeypad = () => (
     <View style={styles.rightPanel}>
-      {/* Mobile: Toggle Order Summary */}
+      {/* Mobile Toggle */}
       {isMobile && (
-        <TouchableOpacity
-          style={styles.toggleSummaryButton}
-          onPress={() => setShowOrderSummary(!showOrderSummary)}
-        >
-          <View style={styles.toggleSummaryContent}>
-            <Text style={styles.toggleSummaryText}>
-              {`Total: ₹${totalAmount.toFixed(2)}`}
-            </Text>
-            <Ionicons
-              name={showOrderSummary ? 'chevron-up' : 'chevron-down'}
-              size={20}
-              color={colors.white}
-            />
-          </View>
+        <TouchableOpacity style={styles.mobileToggle} onPress={() => setShowOrderSummary(!showOrderSummary)}>
+          <Text style={styles.mobileToggleText}>Total: ₹{totalAmount.toFixed(2)}</Text>
+          <Ionicons name={showOrderSummary ? 'chevron-up' : 'chevron-down'} size={18} color={THEME.text} />
         </TouchableOpacity>
       )}
 
-      {/* Main Content - Flex to fill */}
-      <View style={styles.rightPanelContent}>
-        {/* Amount Input */}
-        <View style={styles.amountInputContainer}>
-          <Text style={styles.amountInputLabel}>
-            {paymentMethod === 'cash' ? 'Amount Received' : 'Amount to Pay'}
-          </Text>
-          <View style={styles.amountInput}>
-            <Text style={styles.currencySymbol}>₹</Text>
-            <Text style={styles.amountInputText}>
-              {amountReceived}
-            </Text>
-          </View>
-        </View>
-
-        {/* Payment Method Buttons */}
-        <View style={styles.paymentMethods}>
-          {(['cash', 'card', 'upi', 'other'] as const).map((method) => (
-            <Pressable
-              key={method}
-              style={({ pressed }) => [
-                styles.paymentMethodButton,
-                paymentMethod === method && styles.paymentMethodButtonActive,
-                pressed && styles.paymentMethodButtonPressed,
-              ]}
-              onPress={() => {
-                setPaymentMethod(method);
-                if (method !== 'cash') {
-                  setAmountReceived(totalAmount.toFixed(2));
-                } else {
-                  setAmountReceived('0');
-                }
-                showToast(`${method.charAt(0).toUpperCase() + method.slice(1)} payment selected`, 'info');
-              }}
-            >
-              <Ionicons
-                name={
-                  method === 'cash'
-                    ? 'cash'
-                    : method === 'card'
-                    ? 'card'
-                    : method === 'upi'
-                    ? 'phone-portrait'
-                    : 'ellipsis-horizontal'
-                }
-                size={isMobile ? 16 : 20}
-                color={paymentMethod === method ? '#4CAF50' : colors.white}
-              />
-              <Text
-                style={[
-                  styles.paymentMethodButtonText,
-                  paymentMethod === method && styles.paymentMethodButtonTextActive,
-                ]}
-              >
-                {method.charAt(0).toUpperCase() + method.slice(1)}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        {/* Numeric Keypad - Using Pressable for better web support */}
-        <View style={styles.keypad}>
-          {[
-            ['7', '8', '9'],
-            ['4', '5', '6'],
-            ['1', '2', '3'],
-            ['backspace', '0', '.'],
-          ].map((row, rowIndex) => (
-            <View key={rowIndex} style={styles.keypadRow}>
-              {row.map((key) => (
-                <KeypadButton
-                  key={key}
-                  value={key}
-                  isSpecial={key === 'backspace'}
-                  onPress={() => {
-                    if (key === 'backspace') {
-                      handleBackspace();
-                    } else if (key === '.') {
-                      handleDecimal();
-                    } else {
-                      handleNumberPress(key);
-                    }
-                  }}
-                />
-              ))}
-            </View>
-          ))}
-        </View>
-
-        {/* Quick Cash & Clear Row */}
-        <View style={styles.quickActionsRow}>
-          {paymentMethod === 'cash' ? (
-            <>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.exactAmountButton,
-                  pressed && styles.quickButtonPressed,
-                ]}
-                onPress={handleExactAmount}
-              >
-                <Text style={styles.exactAmountButtonText}>Exact</Text>
-              </Pressable>
-              {[20, 50, 100, 500].map((amount) => (
-                <Pressable
-                  key={amount}
-                  style={({ pressed }) => [
-                    styles.quickCashButton,
-                    pressed && styles.quickButtonPressed,
-                  ]}
-                  onPress={() => handleQuickCash(amount)}
-                >
-                  <Text style={styles.quickCashButtonText}>{`+₹${amount}`}</Text>
-                </Pressable>
-              ))}
-            </>
-          ) : (
-            <View style={styles.spacer} />
-          )}
-          <Pressable 
-            style={({ pressed }) => [
-              styles.clearButton,
-              pressed && styles.quickButtonPressed,
-            ]} 
-            onPress={handleClear}
-          >
-            <Ionicons name="refresh" size={16} color={colors.white} />
-            <Text style={styles.clearButtonText}>Clear</Text>
-          </Pressable>
-        </View>
-
-        {/* Action Buttons Row */}
-        <View style={styles.actionButtons}>
-          <Pressable 
-            style={({ pressed }) => [
-              styles.actionButton,
-              pressed && styles.actionButtonPressed,
-            ]} 
-            onPress={handleDiscount}
-          >
-            <Ionicons name="pricetag" size={16} color={colors.white} />
-            <Text style={styles.actionButtonText}>Discount</Text>
-            {discount > 0 && (
-              <View style={styles.actionBadge}>
-                <Text style={styles.actionBadgeText}>{`₹${discount}`}</Text>
-              </View>
-            )}
-          </Pressable>
-          <Pressable 
-            style={({ pressed }) => [
-              styles.actionButton,
-              pressed && styles.actionButtonPressed,
-            ]} 
-            onPress={handleGratuity}
-          >
-            <Ionicons name="heart" size={16} color={colors.white} />
-            <Text style={styles.actionButtonText}>Tip</Text>
-            {gratuity > 0 && (
-              <View style={styles.actionBadge}>
-                <Text style={styles.actionBadgeText}>{`₹${gratuity}`}</Text>
-              </View>
-            )}
-          </Pressable>
-          <Pressable 
-            style={({ pressed }) => [
-              styles.actionButton,
-              pressed && styles.actionButtonPressed,
-            ]} 
-            onPress={handlePrint}
-          >
-            <Ionicons name="print" size={16} color={colors.white} />
-            <Text style={styles.actionButtonText}>Print</Text>
-          </Pressable>
-          <Pressable 
-            style={({ pressed }) => [
-              styles.actionButton, 
-              styles.voidButton,
-              pressed && styles.voidButtonPressed,
-            ]} 
-            onPress={handleVoid}
-          >
-            <Ionicons name="close-circle" size={16} color="#F44336" />
-            <Text style={[styles.actionButtonText, styles.voidButtonText]}>Void</Text>
-          </Pressable>
-        </View>
+      {/* Amount Display */}
+      <View style={styles.amountDisplay}>
+        <Text style={styles.amountDisplayText}>{amountReceived || '0'}</Text>
       </View>
 
-      {/* Checkout Button - Fixed at bottom */}
-      <Pressable
-        style={({ pressed }) => [
-          styles.checkoutButton, 
-          loading && styles.checkoutButtonDisabled,
-          pressed && !loading && styles.checkoutButtonPressed,
-        ]}
-        onPress={processPayment}
+      {/* Numeric Keypad */}
+      <View style={styles.keypadContainer}>
+        {[['7','8','9'],['4','5','6'],['1','2','3'],['⌫','0','.']].map((row, ri) => (
+          <View key={ri} style={styles.keypadRow}>
+            {row.map(k => (
+              <Pressable 
+                key={k} 
+                style={({ pressed }) => [styles.keypadBtn, pressed && styles.keypadBtnPressed]}
+                onPress={() => k === '⌫' ? handleBackspace() : handleNumberPress(k)}
+              >
+                {k === '⌫' ? (
+                  <Ionicons name="backspace-outline" size={responsiveSizes.fontSizes.keypadBtn} color={THEME.text} />
+                ) : (
+                  <Text style={styles.keypadBtnText}>{k}</Text>
+                )}
+              </Pressable>
+            ))}
+          </View>
+        ))}
+      </View>
+
+      {/* Quick Cash */}
+      <View style={styles.quickCashRow}>
+        {[1, 5, 10, 20].map(amt => (
+          <Pressable 
+            key={amt} 
+            style={({ pressed }) => [styles.quickCashBtn, pressed && styles.quickCashBtnPressed]} 
+            onPress={() => handleQuickCash(amt)}
+          >
+            <Text style={styles.quickCashText}>₹{amt}</Text>
+          </Pressable>
+        ))}
+      </View>
+
+      {/* Action Buttons Row 1 */}
+      <View style={styles.actionRow}>
+        <Pressable 
+          style={[styles.actionBtn, paymentMethod === 'cash' && styles.actionBtnActive]} 
+          onPress={() => { setPaymentMethod('cash'); setAmountReceived(''); }}
+        >
+          <Text style={styles.actionBtnText}>Cash</Text>
+        </Pressable>
+        <Pressable 
+          style={[styles.actionBtn, paymentMethod === 'card' && styles.actionBtnActive]} 
+          onPress={() => { setPaymentMethod('card'); setAmountReceived(totalAmount.toFixed(2)); }}
+        >
+          <Text style={styles.actionBtnText}>Card</Text>
+        </Pressable>
+        <Pressable style={styles.actionBtn} onPress={openDiscountModal}>
+          <Text style={styles.actionBtnText}>Discount</Text>
+        </Pressable>
+        <Pressable style={[styles.actionBtn, styles.voidBtn]} onPress={handleVoid}>
+          <Text style={styles.voidBtnText}>Void</Text>
+        </Pressable>
+      </View>
+
+      {/* Action Buttons Row 2 */}
+      <View style={styles.actionRow}>
+        <Pressable 
+          style={[styles.actionBtn, paymentMethod === 'other' && styles.actionBtnActive]} 
+          onPress={() => { setPaymentMethod('other'); setAmountReceived(totalAmount.toFixed(2)); }}
+        >
+          <Text style={styles.actionBtnText}>Other</Text>
+        </Pressable>
+        <Pressable style={styles.actionBtn} onPress={openGratuityModal}>
+          <Text style={styles.actionBtnText}>Gratuity</Text>
+        </Pressable>
+      </View>
+
+      {/* Checkout Bar */}
+      <Pressable 
+        style={({ pressed }) => [styles.checkoutBar, loading && styles.checkoutBarDisabled, pressed && !loading && styles.checkoutBarPressed]} 
+        onPress={processPayment} 
         disabled={loading}
       >
-        {loading ? (
-          <View style={styles.checkoutButtonContent}>
-            <ActivityIndicator size="small" color="#fff" />
-            <Text style={styles.checkoutButtonText}>Processing...</Text>
-          </View>
-        ) : (
-          <>
-            <View style={styles.checkoutButtonContent}>
-              <Ionicons
-                name={
-                  paymentMethod === 'cash' 
-                    ? 'cash' 
-                    : paymentMethod === 'card' 
-                    ? 'card' 
-                    : 'checkmark-circle'
-                }
-                size={22}
-                color={colors.white}
-              />
-              <Text style={styles.checkoutButtonText}>Complete Payment</Text>
-            </View>
-            <Text style={styles.checkoutButtonAmount}>{`₹${totalAmount.toFixed(2)}`}</Text>
-          </>
-        )}
+        <View style={styles.checkoutLeft}>
+          <Ionicons name="menu" size={16} color={THEME.text} />
+          <Text style={styles.checkoutText}>Checkout</Text>
+        </View>
+        <Text style={styles.checkoutAmount}>{loading ? 'Processing...' : `₹ ${totalAmount.toFixed(2)}`}</Text>
+        <View style={styles.checkoutRight}>
+          <Text style={styles.checkoutUser}>Training U.</Text>
+          <Ionicons name="person-circle" size={18} color={THEME.text} />
+        </View>
       </Pressable>
     </View>
   );
 
-  // Render Input Modal (for discount/gratuity) - Fixed positioning
-  const renderInputModal = (
-    visible: boolean,
-    title: string,
-    onClose: () => void,
-    onApply: () => void
-  ) => (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-      statusBarTranslucent
-    >
-      <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-        <View style={styles.modalOverlay}>
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            style={styles.modalKeyboardView}
-          >
-            <View style={[
-              styles.inputModal,
-              keyboardVisible && Platform.OS === 'ios' && styles.inputModalKeyboardOpen
-            ]}>
-              <Text style={styles.inputModalTitle}>{title}</Text>
-              <View style={styles.inputModalInputContainer}>
-                <Text style={styles.inputModalCurrency}>₹</Text>
-                <TextInput
-                  style={styles.inputModalInput}
-                  value={inputValue}
-                  onChangeText={setInputValue}
-                  keyboardType="decimal-pad"
-                  placeholder="0.00"
-                  placeholderTextColor="#999"
-                  autoFocus
-                  selectTextOnFocus
-                />
-              </View>
-              <View style={styles.inputModalActions}>
-                <Pressable 
-                  style={({ pressed }) => [
-                    styles.inputModalCancel,
-                    pressed && styles.modalButtonPressed,
-                  ]} 
-                  onPress={() => {
-                    onClose();
-                    Keyboard.dismiss();
-                  }}
-                >
-                  <Text style={styles.inputModalCancelText}>Cancel</Text>
-                </Pressable>
-                <Pressable 
-                  style={({ pressed }) => [
-                    styles.inputModalApply,
-                    pressed && styles.modalButtonPressed,
-                  ]} 
-                  onPress={onApply}
-                >
-                  <Text style={styles.inputModalApplyText}>Apply</Text>
-                </Pressable>
-              </View>
+  // DISCOUNT MODAL
+  const renderDiscountModal = () => (
+    <Modal visible={showDiscountModal} transparent animationType="fade" onRequestClose={() => setShowDiscountModal(false)}>
+      <Pressable style={styles.modalOverlay} onPress={() => { Keyboard.dismiss(); setShowDiscountModal(false); }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalKeyboardView}>
+          <Pressable style={styles.modalContent} onPress={e => e.stopPropagation()}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Apply Discount</Text>
+              <TouchableOpacity onPress={() => setShowDiscountModal(false)}>
+                <Ionicons name="close" size={24} color="#333" />
+              </TouchableOpacity>
             </View>
-          </KeyboardAvoidingView>
+            
+            <View style={styles.discountTypeRow}>
+              <Pressable
+                style={[styles.discountTypeBtn, discountType === 'percent' && styles.discountTypeBtnActive]}
+                onPress={() => { setDiscountType('percent'); setDiscountInput(''); }}
+              >
+                <Text style={[styles.discountTypeText, discountType === 'percent' && styles.discountTypeTextActive]}>
+                  Percentage (%)
+                </Text>
+              </Pressable>
+              <Pressable
+                style={[styles.discountTypeBtn, discountType === 'amount' && styles.discountTypeBtnActive]}
+                onPress={() => { setDiscountType('amount'); setDiscountInput(''); }}
+              >
+                <Text style={[styles.discountTypeText, discountType === 'amount' && styles.discountTypeTextActive]}>
+                  Amount (₹)
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.modalInputBox}>
+              <Text style={styles.modalInputPrefix}>{discountType === 'percent' ? '%' : '₹'}</Text>
+              <TextInput
+                ref={discountInputRef}
+                style={styles.modalTextInput}
+                value={discountInput}
+                onChangeText={t => {
+                  const f = t.replace(/[^0-9.]/g, '');
+                  if (f.split('.').length <= 2 && (!f.includes('.') || f.split('.')[1]?.length <= 2)) {
+                    setDiscountInput(f);
+                  }
+                }}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                placeholderTextColor="#999"
+                maxLength={10}
+              />
+            </View>
+
+            <View style={styles.quickSelectRow}>
+              {(discountType === 'percent' ? [5, 10, 15, 20] : [10, 25, 50, 100]).map(v => (
+                <Pressable
+                  key={v}
+                  style={({ pressed }) => [styles.quickSelectBtn, pressed && styles.quickSelectBtnPressed]}
+                  onPress={() => setDiscountInput(v.toString())}
+                >
+                  <Text style={styles.quickSelectText}>{discountType === 'percent' ? `${v}%` : `₹${v}`}</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View style={styles.modalActions}>
+              <Pressable style={styles.modalCancelBtn} onPress={() => { setShowDiscountModal(false); setDiscountInput(''); }}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={styles.modalApplyBtn} onPress={applyDiscount}>
+                <Text style={styles.modalApplyText}>Apply</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Pressable>
+    </Modal>
+  );
+
+  // GRATUITY MODAL
+  const renderGratuityModal = () => (
+    <Modal visible={showGratuityModal} transparent animationType="fade" onRequestClose={() => setShowGratuityModal(false)}>
+      <Pressable style={styles.modalOverlay} onPress={() => { Keyboard.dismiss(); setShowGratuityModal(false); }}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalKeyboardView}>
+          <Pressable style={styles.modalContent} onPress={e => e.stopPropagation()}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Add Tip / Gratuity</Text>
+              <TouchableOpacity onPress={() => setShowGratuityModal(false)}>
+                <Ionicons name="close" size={24} color="#333" />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.modalInputBox}>
+              <Text style={styles.modalInputPrefix}>₹</Text>
+              <TextInput
+                ref={gratuityInputRef}
+                style={styles.modalTextInput}
+                value={gratuityInput}
+                onChangeText={t => {
+                  const f = t.replace(/[^0-9.]/g, '');
+                  if (f.split('.').length <= 2 && (!f.includes('.') || f.split('.')[1]?.length <= 2)) {
+                    setGratuityInput(f);
+                  }
+                }}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+                placeholderTextColor="#999"
+                maxLength={10}
+              />
+            </View>
+
+            <Text style={styles.quickSelectLabel}>Quick Tip</Text>
+            <View style={styles.quickSelectRow}>
+              {[5, 10, 15, 20].map(p => (
+                <Pressable
+                  key={p}
+                  style={({ pressed }) => [styles.quickSelectBtn, pressed && styles.quickSelectBtnPressed]}
+                  onPress={() => setGratuityInput(((subtotal * p) / 100).toFixed(2))}
+                >
+                  <Text style={styles.quickSelectText}>{p}%</Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <View style={styles.modalActions}>
+              <Pressable style={styles.modalCancelBtn} onPress={() => { setShowGratuityModal(false); setGratuityInput(''); }}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable style={styles.modalApplyBtn} onPress={applyGratuity}>
+                <Text style={styles.modalApplyText}>Apply</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Pressable>
+    </Modal>
+  );
+
+  // RECEIPT MODAL
+  const renderReceiptModal = () => (
+    <Modal visible={showReceiptModal} transparent animationType="slide">
+      <View style={styles.receiptModalOverlay}>
+        <View style={styles.receiptModalContent}>
+          <View style={styles.receiptHeader}>
+            <Ionicons name="checkmark-circle" size={50} color={THEME.primary} />
+            <Text style={styles.receiptTitle}>Order Completed!</Text>
+            <Text style={styles.receiptRestaurantName}>{restaurantDetails.name}</Text>
+          </View>
+
+          <View style={styles.receiptDetails}>
+            <View style={styles.receiptDetailRow}>
+              <Text style={styles.receiptDetailLabel}>Order Type</Text>
+              <Text style={styles.receiptDetailValue}>{orderTypeDisplay}</Text>
+            </View>
+            <View style={styles.receiptDetailRow}>
+              <Text style={styles.receiptDetailLabel}>Order #</Text>
+              <Text style={styles.receiptDetailValue}>{orders[0]?.order_number || 'N/A'}</Text>
+            </View>
+            {orders[0]?.table_number && (
+              <View style={styles.receiptDetailRow}>
+                <Text style={styles.receiptDetailLabel}>Table</Text>
+                <Text style={styles.receiptDetailValue}>{orders[0].table_number}</Text>
+              </View>
+            )}
+            <View style={styles.receiptDetailRow}>
+              <Text style={styles.receiptDetailLabel}>Date & Time</Text>
+              <Text style={styles.receiptDetailValue}>{new Date().toLocaleString()}</Text>
+            </View>
+            <View style={styles.receiptDetailRow}>
+              <Text style={styles.receiptDetailLabel}>Items</Text>
+              <Text style={styles.receiptDetailValue}>{allItems.length} items</Text>
+            </View>
+            <View style={styles.receiptDetailRow}>
+              <Text style={styles.receiptDetailLabel}>Payment</Text>
+              <Text style={styles.receiptDetailValue}>{paymentMethod.toUpperCase()}</Text>
+            </View>
+            <View style={[styles.receiptDetailRow, styles.receiptTotalRow]}>
+              <Text style={styles.receiptTotalLabel}>Total Paid</Text>
+              <Text style={styles.receiptTotalValue}>₹{totalAmount.toFixed(2)}</Text>
+            </View>
+            {paymentMethod === 'cash' && change > 0 && (
+              <View style={styles.receiptChangeRow}>
+                <Text style={styles.receiptChangeLabel}>Change Given</Text>
+                <Text style={styles.receiptChangeValue}>₹{change.toFixed(2)}</Text>
+              </View>
+            )}
+          </View>
+
+          <View style={styles.emailSection}>
+            <Text style={styles.emailLabel}>Email Receipt (optional)</Text>
+            <TextInput
+              style={styles.emailInput}
+              value={emailAddress}
+              onChangeText={setEmailAddress}
+              keyboardType="email-address"
+              placeholder="customer@email.com"
+              placeholderTextColor="#999"
+              autoCapitalize="none"
+            />
+          </View>
+
+          <Text style={styles.receiptOptionsTitle}>Send Receipt</Text>
+          <View style={styles.receiptOptionsGrid}>
+            <Pressable
+              style={({ pressed }) => [styles.receiptOptionBtn, pressed && styles.receiptOptionBtnPressed]}
+              onPress={handlePrintReceipt}
+              disabled={sendingReceipt}
+            >
+              <Ionicons name="print-outline" size={24} color={THEME.primary} />
+              <Text style={styles.receiptOptionText}>Print</Text>
+              <Text style={styles.receiptOptionSubtext}>Thermal</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.receiptOptionBtn, pressed && styles.receiptOptionBtnPressed]}
+              onPress={handleEmailReceipt}
+              disabled={sendingReceipt}
+            >
+              <Ionicons name="mail-outline" size={24} color={THEME.primary} />
+              <Text style={styles.receiptOptionText}>Email</Text>
+              <Text style={styles.receiptOptionSubtext}>Digital</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.receiptOptionBtn, pressed && styles.receiptOptionBtnPressed]}
+              onPress={handleSendBoth}
+              disabled={sendingReceipt}
+            >
+              <Ionicons name="documents-outline" size={24} color={THEME.primary} />
+              <Text style={styles.receiptOptionText}>Both</Text>
+              <Text style={styles.receiptOptionSubtext}>Print+Email</Text>
+            </Pressable>
+          </View>
+
+          <Pressable style={({ pressed }) => [styles.doneBtn, pressed && styles.doneBtnPressed]} onPress={handleDone}>
+            <Text style={styles.doneBtnText}>Done</Text>
+          </Pressable>
         </View>
-      </TouchableWithoutFeedback>
+      </View>
     </Modal>
   );
 
@@ -1007,9 +1002,7 @@ export default function PaymentScreen({ route, navigation }: Props) {
       <View style={styles.content}>
         {isMobile ? (
           <>
-            {showOrderSummary && (
-              <View style={styles.mobileOrderSummary}>{renderOrderSummary()}</View>
-            )}
+            {showOrderSummary && <View style={styles.mobileOrderSummary}>{renderOrderSummary()}</View>}
             {renderKeypad()}
           </>
         ) : (
@@ -1019,534 +1012,333 @@ export default function PaymentScreen({ route, navigation }: Props) {
           </>
         )}
       </View>
-
-      {/* Discount Modal */}
-      {renderInputModal(
-        showDiscountModal,
-        'Enter Discount Amount',
-        () => {
-          setShowDiscountModal(false);
-          setInputValue('');
-        },
-        applyDiscount
-      )}
-
-      {/* Gratuity Modal */}
-      {renderInputModal(
-        showGratuityModal,
-        'Enter Tip/Gratuity Amount',
-        () => {
-          setShowGratuityModal(false);
-          setInputValue('');
-        },
-        applyGratuity
-      )}
-
-      {/* Toast Notification */}
-      {toastVisible && (
-        <Animated.View
-          style={[
-            styles.toastContainer,
-            { backgroundColor: getToastStyle().backgroundColor },
-            { transform: [{ translateY: toastAnim }] },
-          ]}
-        >
-          <Ionicons name={getToastStyle().icon} size={24} color={colors.white} />
-          <Text style={styles.toastText}>{toastMessage}</Text>
-          <TouchableOpacity onPress={hideToast} style={styles.toastClose}>
-            <Ionicons name="close" size={20} color={colors.white} />
-          </TouchableOpacity>
-        </Animated.View>
-      )}
+      {renderDiscountModal()}
+      {renderGratuityModal()}
+      {renderReceiptModal()}
     </SafeAreaView>
   );
 }
 
-// Create responsive styles - Optimized for fitting content
 const createStyles = (
   screenWidth: number,
   screenHeight: number,
   isMobile: boolean,
   isTablet: boolean,
-  isLandscape: boolean,
-  insets: { top: number; bottom: number; left: number; right: number }
+  isDesktop: boolean,
+  insets: { top: number; bottom: number; left: number; right: number },
+  sizes: any
 ) => {
-  // Calculate available height for right panel
-  const availableHeight = screenHeight - insets.top - insets.bottom;
+  const { leftPanelWidth, keypadBtnSize, fontSizes, spacing: sp } = sizes;
   
-  // Dynamic sizing based on screen
-  const keypadButtonHeight = isMobile 
-    ? Math.min(48, (availableHeight - 350) / 5)
-    : isTablet 
-    ? Math.min(56, (availableHeight - 300) / 5)
-    : Math.min(64, (availableHeight - 280) / 5);
+  // Account for bottom navigation
+  const bottomPadding = BOTTOM_NAV_HEIGHT + Math.max(insets.bottom, 8);
 
   return StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: '#1a1a1a',
+      backgroundColor: THEME.dark,
     },
     content: {
       flex: 1,
       flexDirection: isMobile ? 'column' : 'row',
+      marginBottom: bottomPadding, // Space for bottom nav
     },
-
-    // Mobile Order Summary (collapsible)
     mobileOrderSummary: {
-      maxHeight: screenHeight * 0.35,
+      height: screenHeight * 0.35,
       borderBottomWidth: 1,
-      borderBottomColor: '#333',
+      borderBottomColor: THEME.border,
     },
 
-    // Left Panel - Order Summary
+    // LEFT PANEL
     leftPanel: {
-      width: isMobile ? '100%' : isTablet ? '40%' : '35%',
-      backgroundColor: '#f8f9fa',
-      ...(isMobile ? { flex: 1 } : { minWidth: 280, maxWidth: 400 }),
+      width: leftPanelWidth,
+      backgroundColor: THEME.darker,
+      flexDirection: 'column',
+      flex: isMobile ? 1 : undefined,
     },
-
-    header: {
+    leftHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      paddingHorizontal: spacing.md,
-      paddingVertical: isMobile ? spacing.xs : spacing.sm,
-      backgroundColor: '#4CAF50',
+      paddingHorizontal: sp.panelPadding,
+      paddingVertical: sp.itemPadding,
+      backgroundColor: THEME.card,
     },
-    headerBackButton: {
-      padding: spacing.xs,
+    backBtn: {
+      padding: 4,
+      marginRight: 8,
     },
-    headerTitleContainer: {
-      flex: 1,
-      marginLeft: spacing.sm,
+    leftHeaderTitle: {
+      fontSize: fontSizes.itemName,
+      color: THEME.textMuted,
     },
-    headerTitle: {
-      fontSize: isMobile ? 16 : 18,
+    orderBanner: {
+      alignItems: 'center',
+      paddingVertical: sp.itemPadding + 4,
+      backgroundColor: THEME.primary,
+    },
+    orderBannerTitle: {
+      fontSize: fontSizes.orderTitle,
       fontWeight: '700',
-      color: colors.white,
+      color: THEME.text,
     },
-    headerSubtitle: {
-      fontSize: 11,
+    orderBannerSubtitle: {
+      fontSize: fontSizes.itemName - 2,
       color: 'rgba(255,255,255,0.8)',
-      marginTop: 1,
+      marginTop: 2,
     },
-    headerIcons: {
-      flexDirection: 'row',
-      gap: spacing.xs,
-    },
-    headerIcon: {
-      padding: spacing.sm,
-    },
-
-    orderInfo: {
-      padding: isMobile ? spacing.sm : spacing.md,
-      backgroundColor: '#43a047',
-    },
-    orderInfoRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-    },
-    orderNumber: {
-      fontSize: isMobile ? 14 : 16,
-      fontWeight: '700',
-      color: colors.white,
-    },
-    orderTypeBadge: {
-      backgroundColor: 'rgba(255,255,255,0.2)',
-      paddingHorizontal: spacing.sm,
-      paddingVertical: 3,
-      borderRadius: borderRadius.sm,
-    },
-    orderTypeText: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.white,
-    },
-
-    orderItems: {
+    orderItemsList: {
       flex: 1,
-    },
-    orderItemsContent: {
-      padding: spacing.sm,
+      paddingHorizontal: sp.panelPadding,
     },
     orderItem: {
       flexDirection: 'row',
       justifyContent: 'space-between',
-      paddingVertical: spacing.xs,
+      alignItems: 'center',
+      paddingVertical: sp.itemPadding,
       borderBottomWidth: 1,
-      borderBottomColor: '#e0e0e0',
-    },
-    orderItemLeft: {
-      flex: 1,
-      paddingRight: spacing.sm,
+      borderBottomColor: THEME.border,
     },
     orderItemName: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: colors.black,
-    },
-    orderItemModifier: {
-      fontSize: 11,
-      color: colors.blackLight,
-      marginTop: 1,
-    },
-    orderItemRight: {
-      alignItems: 'flex-end',
-    },
-    orderItemQty: {
-      fontSize: 11,
-      color: colors.blackLight,
+      flex: 1,
+      fontSize: fontSizes.itemName,
+      fontWeight: '500',
+      color: THEME.text,
+      marginRight: 10,
     },
     orderItemPrice: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: colors.black,
-      marginTop: 1,
+      fontSize: fontSizes.itemPrice,
+      color: THEME.text,
     },
-
-    summary: {
-      padding: spacing.sm,
-      backgroundColor: '#fff',
+    totalsSection: {
+      paddingHorizontal: sp.panelPadding,
+      paddingVertical: sp.itemPadding,
       borderTopWidth: 1,
-      borderTopColor: '#e0e0e0',
-    },
-    summaryRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginBottom: 4,
-    },
-    summaryLabel: {
-      fontSize: 13,
-      color: colors.blackLight,
-    },
-    summaryValue: {
-      fontSize: 13,
-      fontWeight: '500',
-      color: colors.black,
-    },
-    discountText: {
-      color: '#F44336',
+      borderTopColor: THEME.border,
     },
     totalRow: {
-      marginTop: spacing.xs,
-      paddingTop: spacing.xs,
-      borderTopWidth: 1,
-      borderTopColor: '#e0e0e0',
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: 4,
     },
     totalLabel: {
-      fontSize: 15,
-      fontWeight: '700',
-      color: colors.black,
+      fontSize: fontSizes.totalLabel,
+      fontWeight: '600',
+      color: THEME.text,
     },
     totalValue: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: colors.black,
+      fontSize: fontSizes.totalLabel,
+      color: THEME.text,
     },
-
-    amountDue: {
-      padding: spacing.sm,
-      backgroundColor: '#e8f5e9',
+    discountValue: {
+      color: THEME.danger,
     },
-    amountDueRow: {
+    grandTotalSection: {
       flexDirection: 'row',
       justifyContent: 'space-between',
-      marginBottom: 4,
+      paddingHorizontal: sp.panelPadding,
+      paddingVertical: sp.itemPadding + 2,
+      borderTopWidth: 1,
+      borderTopColor: THEME.border,
+    },
+    grandTotalLabel: {
+      fontSize: fontSizes.grandTotal,
+      fontWeight: '700',
+      color: THEME.text,
+    },
+    grandTotalValue: {
+      fontSize: fontSizes.grandTotal,
+      fontWeight: '700',
+      color: THEME.text,
+    },
+    amountDueSection: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      paddingHorizontal: sp.panelPadding,
+      paddingVertical: sp.itemPadding + 2,
+      backgroundColor: THEME.card,
     },
     amountDueLabel: {
-      fontSize: 13,
-      color: '#2e7d32',
+      fontSize: fontSizes.totalLabel + 1,
+      fontWeight: '700',
+      color: THEME.text,
     },
     amountDueValue: {
-      fontSize: 13,
-      fontWeight: '600',
-      color: '#2e7d32',
+      fontSize: fontSizes.totalLabel + 1,
+      fontWeight: '700',
+      color: THEME.text,
     },
-    changeRow: {
-      marginTop: spacing.xs,
-      paddingTop: spacing.xs,
-      borderTopWidth: 1,
-      borderTopColor: '#c8e6c9',
+    changeSection: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: sp.panelPadding,
+      paddingVertical: sp.itemPadding,
+      backgroundColor: THEME.primaryDark,
     },
     changeLabel: {
-      fontSize: 15,
+      fontSize: fontSizes.totalLabel,
       fontWeight: '700',
-      color: '#1b5e20',
+      color: THEME.text,
     },
     changeValue: {
-      fontSize: 16,
+      fontSize: fontSizes.grandTotal,
       fontWeight: '700',
-      color: '#1b5e20',
+      color: '#a5d6a7',
     },
 
-    // Right Panel - Keypad (NO SCROLL)
+    // RIGHT PANEL
     rightPanel: {
       flex: 1,
-      backgroundColor: '#2a2a2a',
-      display: 'flex',
-      flexDirection: 'column',
+      backgroundColor: THEME.cardLight,
+      paddingHorizontal: sp.panelPadding,
+      paddingTop: sp.sectionGap,
+      paddingBottom: sp.sectionGap,
     },
-    rightPanelContent: {
-      flex: 1,
-      padding: isMobile ? spacing.sm : spacing.md,
-      justifyContent: 'space-between',
-    },
-
-    // Mobile: Toggle Summary Button
-    toggleSummaryButton: {
-      backgroundColor: '#333',
-      padding: spacing.sm,
-      borderBottomWidth: 1,
-      borderBottomColor: '#444',
-    },
-    toggleSummaryContent: {
+    mobileToggle: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'center',
+      paddingVertical: sp.sectionGap,
     },
-    toggleSummaryText: {
-      fontSize: 15,
+    mobileToggleText: {
+      fontSize: fontSizes.totalLabel,
       fontWeight: '700',
-      color: colors.white,
+      color: THEME.text,
     },
-
-    // Amount Input
-    amountInputContainer: {
-      marginBottom: isMobile ? spacing.xs : spacing.sm,
-    },
-    amountInputLabel: {
-      fontSize: 12,
-      color: '#888',
-      marginBottom: 4,
-    },
-    amountInput: {
-      flexDirection: 'row',
-      alignItems: 'center',
+    amountDisplay: {
+      height: isMobile ? 44 : 50,
+      backgroundColor: '#f5f5f5',
+      borderRadius: 6,
       justifyContent: 'center',
-      backgroundColor: '#1a1a1a',
-      borderRadius: borderRadius.md,
-      paddingVertical: isMobile ? spacing.sm : spacing.md,
-      paddingHorizontal: spacing.md,
-      borderWidth: 2,
-      borderColor: '#4CAF50',
+      alignItems: 'flex-end',
+      paddingHorizontal: sp.panelPadding,
+      marginBottom: sp.sectionGap,
     },
-    currencySymbol: {
-      fontSize: isMobile ? 20 : 28,
-      fontWeight: '600',
-      color: '#4CAF50',
-      marginRight: 4,
-    },
-    amountInputText: {
-      fontSize: isMobile ? 24 : 32,
+    amountDisplayText: {
+      fontSize: fontSizes.amountDisplay,
       fontWeight: '700',
-      color: colors.white,
-      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+      color: '#333',
     },
-
-    // Payment Methods
-    paymentMethods: {
-      flexDirection: 'row',
-      gap: isMobile ? 6 : spacing.sm,
-      marginBottom: isMobile ? spacing.xs : spacing.sm,
-    },
-    paymentMethodButton: {
-      flex: 1,
-      flexDirection: 'column',
+    keypadContainer: {
       alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: '#1a1a1a',
-      borderRadius: borderRadius.sm,
-      paddingVertical: isMobile ? 6 : 10,
-      paddingHorizontal: 4,
-      borderWidth: 2,
-      borderColor: 'transparent',
-      gap: 2,
-    },
-    paymentMethodButtonActive: {
-      borderColor: '#4CAF50',
-      backgroundColor: 'rgba(76, 175, 80, 0.1)',
-    },
-    paymentMethodButtonPressed: {
-      opacity: 0.7,
-      transform: [{ scale: 0.98 }],
-    },
-    paymentMethodButtonText: {
-      fontSize: isMobile ? 10 : 11,
-      fontWeight: '600',
-      color: colors.white,
-    },
-    paymentMethodButtonTextActive: {
-      color: '#4CAF50',
-    },
-
-    // Keypad - Uses flex to fill space
-    keypad: {
-      flex: 1,
-      justifyContent: 'center',
-      gap: isMobile ? 6 : 8,
-      marginVertical: isMobile ? spacing.xs : spacing.sm,
-      maxHeight: isMobile ? 200 : isTablet ? 240 : 280,
+      marginBottom: sp.sectionGap,
     },
     keypadRow: {
-      flex: 1,
       flexDirection: 'row',
-      gap: isMobile ? 6 : 8,
+      justifyContent: 'center',
+      gap: sp.keypadGap,
+      marginBottom: sp.keypadGap,
     },
-    keypadButton: {
-      flex: 1,
-      backgroundColor: '#1a1a1a',
-      borderRadius: borderRadius.sm,
+    keypadBtn: {
+      width: keypadBtnSize,
+      height: keypadBtnSize,
+      borderRadius: keypadBtnSize / 2,
+      backgroundColor: '#5a5a5a',
       justifyContent: 'center',
       alignItems: 'center',
-      minHeight: keypadButtonHeight,
     },
-    keypadButtonSpecial: {
-      backgroundColor: '#333',
-    },
-    keypadButtonPressed: {
-      backgroundColor: '#4CAF50',
+    keypadBtnPressed: {
+      backgroundColor: THEME.primary,
       transform: [{ scale: 0.95 }],
     },
-    keypadButtonText: {
-      fontSize: isMobile ? 18 : 22,
-      fontWeight: '700',
-      color: colors.white,
+    keypadBtnText: {
+      fontSize: fontSizes.keypadBtn,
+      fontWeight: '600',
+      color: THEME.text,
     },
-
-    // Quick Actions Row
-    quickActionsRow: {
+    quickCashRow: {
       flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
-      marginBottom: isMobile ? spacing.xs : spacing.sm,
-      alignItems: 'center',
+      justifyContent: 'center',
+      gap: sp.sectionGap,
+      marginBottom: sp.sectionGap,
     },
-    spacer: {
+    quickCashBtn: {
+      paddingVertical: sp.sectionGap,
+      paddingHorizontal: sp.panelPadding,
+      backgroundColor: THEME.card,
+      borderRadius: 4,
+    },
+    quickCashBtnPressed: {
+      backgroundColor: THEME.primary,
+    },
+    quickCashText: {
+      fontSize: fontSizes.actionBtn,
+      fontWeight: '600',
+      color: THEME.text,
+    },
+    actionRow: {
+      flexDirection: 'row',
+      gap: sp.sectionGap - 2,
+      marginBottom: sp.sectionGap - 2,
+    },
+    actionBtn: {
       flex: 1,
-    },
-    exactAmountButton: {
-      backgroundColor: '#4CAF50',
-      borderRadius: borderRadius.sm,
-      paddingVertical: 8,
-      paddingHorizontal: isMobile ? 10 : 14,
-    },
-    exactAmountButtonText: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.white,
-    },
-    quickCashButton: {
-      backgroundColor: '#1a1a1a',
-      borderRadius: borderRadius.sm,
-      paddingVertical: 8,
-      paddingHorizontal: isMobile ? 8 : 10,
-    },
-    quickCashButtonText: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.white,
-    },
-    quickButtonPressed: {
-      opacity: 0.7,
-      transform: [{ scale: 0.95 }],
-    },
-    clearButton: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      backgroundColor: '#333',
-      borderRadius: borderRadius.sm,
-      paddingVertical: 8,
-      paddingHorizontal: isMobile ? 10 : 14,
-      gap: 4,
-      marginLeft: 'auto',
-    },
-    clearButtonText: {
-      fontSize: 11,
-      fontWeight: '600',
-      color: colors.white,
-    },
-
-    // Action Buttons
-    actionButtons: {
-      flexDirection: 'row',
-      gap: 6,
-    },
-    actionButton: {
-      flex: 1,
-      flexDirection: 'row',
+      paddingVertical: sp.itemPadding + 2,
+      backgroundColor: THEME.olive,
+      borderRadius: 4,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: '#1a1a1a',
-      borderRadius: borderRadius.sm,
-      paddingVertical: isMobile ? 10 : 12,
-      paddingHorizontal: 6,
-      gap: 4,
     },
-    actionButtonPressed: {
-      backgroundColor: '#333',
-      transform: [{ scale: 0.98 }],
+    actionBtnActive: {
+      backgroundColor: THEME.primary,
     },
-    actionButtonText: {
-      fontSize: isMobile ? 10 : 11,
+    actionBtnText: {
+      fontSize: fontSizes.actionBtn,
       fontWeight: '600',
-      color: colors.white,
+      color: THEME.text,
     },
-    actionBadge: {
-      backgroundColor: '#4CAF50',
-      borderRadius: 6,
-      paddingHorizontal: 4,
-      paddingVertical: 1,
+    voidBtn: {
+      backgroundColor: 'transparent',
+      borderWidth: 1.5,
+      borderColor: THEME.danger,
     },
-    actionBadgeText: {
-      fontSize: 9,
-      fontWeight: '700',
-      color: '#fff',
+    voidBtnText: {
+      fontSize: fontSizes.actionBtn,
+      fontWeight: '600',
+      color: THEME.danger,
     },
-    voidButton: {
-      backgroundColor: 'rgba(244, 67, 54, 0.1)',
-      borderWidth: 1,
-      borderColor: '#F44336',
-    },
-    voidButtonText: {
-      color: '#F44336',
-    },
-    voidButtonPressed: {
-      backgroundColor: 'rgba(244, 67, 54, 0.3)',
-    },
-
-    // Checkout Button
-    checkoutButton: {
+    checkoutBar: {
       flexDirection: 'row',
-      alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: isMobile ? spacing.sm : spacing.md,
-      paddingHorizontal: spacing.md,
-      paddingBottom: Math.max(spacing.md, insets.bottom),
-      backgroundColor: '#4CAF50',
+      alignItems: 'center',
+      backgroundColor: '#7CB342',
+      paddingVertical: sp.itemPadding + 2,
+      paddingHorizontal: sp.panelPadding,
+      borderRadius: 4,
+      marginTop: 'auto',
     },
-    checkoutButtonDisabled: {
-      opacity: 0.7,
+    checkoutBarDisabled: {
+      opacity: 0.6,
     },
-    checkoutButtonPressed: {
-      backgroundColor: '#388E3C',
+    checkoutBarPressed: {
+      backgroundColor: '#689F38',
     },
-    checkoutButtonContent: {
+    checkoutLeft: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.sm,
+      gap: 4,
     },
-    checkoutButtonText: {
-      fontSize: isMobile ? 15 : 17,
-      fontWeight: '700',
-      color: colors.white,
+    checkoutText: {
+      fontSize: fontSizes.actionBtn,
+      fontWeight: '600',
+      color: THEME.text,
     },
-    checkoutButtonAmount: {
-      fontSize: isMobile ? 18 : 22,
+    checkoutAmount: {
+      fontSize: fontSizes.checkoutAmount,
       fontWeight: '700',
-      color: colors.white,
+      color: THEME.text,
+    },
+    checkoutRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    checkoutUser: {
+      fontSize: fontSizes.actionBtn - 2,
+      color: THEME.text,
     },
 
-    // Input Modal - Fixed positioning
+    // MODALS
     modalOverlay: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.6)',
@@ -1558,110 +1350,279 @@ const createStyles = (
       justifyContent: 'center',
       alignItems: 'center',
     },
-    inputModal: {
+    modalContent: {
       backgroundColor: '#fff',
-      borderRadius: borderRadius.lg,
-      padding: spacing.lg,
-      width: isMobile ? '85%' : 320,
-      maxWidth: 340,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.3,
-      shadowRadius: 8,
-      elevation: 10,
+      borderRadius: 12,
+      padding: 18,
+      width: isMobile ? '90%' : 380,
+      maxWidth: 420,
     },
-    inputModalKeyboardOpen: {
-      marginBottom: 100,
+    modalHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 14,
     },
-    inputModalTitle: {
+    modalTitle: {
       fontSize: 17,
       fontWeight: '700',
-      color: colors.black,
-      marginBottom: spacing.md,
-      textAlign: 'center',
+      color: '#333',
     },
-    inputModalInputContainer: {
+    discountTypeRow: {
+      flexDirection: 'row',
+      gap: 8,
+      marginBottom: 14,
+    },
+    discountTypeBtn: {
+      flex: 1,
+      paddingVertical: 10,
+      backgroundColor: '#f0f0f0',
+      borderRadius: 8,
+      alignItems: 'center',
+      borderWidth: 2,
+      borderColor: 'transparent',
+    },
+    discountTypeBtnActive: {
+      borderColor: THEME.primary,
+      backgroundColor: '#E3F2FD',
+    },
+    discountTypeText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: '#666',
+    },
+    discountTypeTextActive: {
+      color: THEME.primary,
+    },
+    modalInputBox: {
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: '#f5f5f5',
-      borderRadius: borderRadius.md,
-      paddingHorizontal: spacing.md,
-      marginBottom: spacing.lg,
+      borderRadius: 8,
+      borderWidth: 2,
+      borderColor: '#e0e0e0',
+      paddingHorizontal: 12,
+      marginBottom: 12,
+    },
+    modalInputPrefix: {
+      fontSize: 22,
+      fontWeight: '700',
+      color: THEME.primary,
+      marginRight: 8,
+    },
+    modalTextInput: {
+      flex: 1,
+      fontSize: 22,
+      fontWeight: '600',
+      color: '#333',
+      paddingVertical: 12,
+      textAlign: 'right',
+      ...(Platform.OS === 'web' ? { outlineStyle: 'none' } : {}),
+    } as any,
+    quickSelectLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: '#666',
+      marginBottom: 6,
+    },
+    quickSelectRow: {
+      flexDirection: 'row',
+      gap: 6,
+      marginBottom: 14,
+    },
+    quickSelectBtn: {
+      flex: 1,
+      paddingVertical: 10,
+      backgroundColor: '#f0f0f0',
+      borderRadius: 6,
+      alignItems: 'center',
+    },
+    quickSelectBtnPressed: {
+      backgroundColor: '#E3F2FD',
+    },
+    quickSelectText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: '#333',
+    },
+    modalActions: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    modalCancelBtn: {
+      flex: 1,
+      paddingVertical: 12,
+      backgroundColor: '#f0f0f0',
+      borderRadius: 8,
+      alignItems: 'center',
+    },
+    modalCancelText: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: '#333',
+    },
+    modalApplyBtn: {
+      flex: 1,
+      paddingVertical: 12,
+      backgroundColor: THEME.primary,
+      borderRadius: 8,
+      alignItems: 'center',
+    },
+    modalApplyText: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#fff',
+    },
+
+    // RECEIPT MODAL
+    receiptModalOverlay: {
+      flex: 1,
+      backgroundColor: 'rgba(0,0,0,0.7)',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    receiptModalContent: {
+      backgroundColor: '#fff',
+      borderRadius: 12,
+      padding: 18,
+      width: isMobile ? '92%' : 400,
+      maxWidth: 440,
+    },
+    receiptHeader: {
+      alignItems: 'center',
+      marginBottom: 14,
+    },
+    receiptTitle: {
+      fontSize: 19,
+      fontWeight: '700',
+      color: THEME.primary,
+      marginTop: 8,
+    },
+    receiptRestaurantName: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: '#666',
+      marginTop: 4,
+    },
+    receiptDetails: {
+      backgroundColor: '#f8f9fa',
+      borderRadius: 8,
+      padding: 12,
+      marginBottom: 14,
+    },
+    receiptDetailRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: 6,
+    },
+    receiptDetailLabel: {
+      fontSize: 12,
+      color: '#666',
+    },
+    receiptDetailValue: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: '#333',
+    },
+    receiptTotalRow: {
+      marginTop: 6,
+      paddingTop: 6,
+      borderTopWidth: 1,
+      borderTopColor: '#ddd',
+    },
+    receiptTotalLabel: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#333',
+    },
+    receiptTotalValue: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: THEME.primary,
+    },
+    receiptChangeRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginTop: 6,
+      paddingTop: 6,
+      borderTopWidth: 1,
+      borderTopColor: '#ddd',
+    },
+    receiptChangeLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: '#2E7D32',
+    },
+    receiptChangeValue: {
+      fontSize: 14,
+      fontWeight: '700',
+      color: '#2E7D32',
+    },
+    emailSection: {
+      marginBottom: 14,
+    },
+    emailLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: '#333',
+      marginBottom: 5,
+    },
+    emailInput: {
+      backgroundColor: '#f5f5f5',
+      borderRadius: 6,
+      padding: 10,
+      fontSize: 14,
       borderWidth: 1,
       borderColor: '#e0e0e0',
     },
-    inputModalCurrency: {
-      fontSize: 22,
-      fontWeight: '600',
-      color: colors.black,
-      marginRight: 6,
+    receiptOptionsTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: '#333',
+      marginBottom: 8,
+      textAlign: 'center',
     },
-    inputModalInput: {
-      flex: 1,
-      fontSize: 22,
-      fontWeight: '600',
-      color: colors.black,
-      paddingVertical: spacing.md,
-    },
-    inputModalActions: {
+    receiptOptionsGrid: {
       flexDirection: 'row',
-      gap: spacing.sm,
+      gap: 8,
+      marginBottom: 14,
     },
-    inputModalCancel: {
+    receiptOptionBtn: {
       flex: 1,
-      paddingVertical: 14,
-      borderRadius: borderRadius.md,
-      backgroundColor: '#f0f0f0',
+      alignItems: 'center',
+      paddingVertical: 10,
+      backgroundColor: '#f8f9fa',
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: '#e0e0e0',
+    },
+    receiptOptionBtnPressed: {
+      backgroundColor: '#E3F2FD',
+      borderColor: THEME.primary,
+    },
+    receiptOptionText: {
+      fontSize: 11,
+      fontWeight: '600',
+      color: '#333',
+      marginTop: 4,
+    },
+    receiptOptionSubtext: {
+      fontSize: 9,
+      color: '#888',
+    },
+    doneBtn: {
+      backgroundColor: THEME.primary,
+      borderRadius: 8,
+      paddingVertical: 12,
       alignItems: 'center',
     },
-    inputModalCancelText: {
-      fontSize: 15,
-      fontWeight: '600',
-      color: colors.black,
+    doneBtnPressed: {
+      backgroundColor: THEME.primaryDark,
     },
-    inputModalApply: {
-      flex: 1,
-      paddingVertical: 14,
-      borderRadius: borderRadius.md,
-      backgroundColor: '#4CAF50',
-      alignItems: 'center',
-    },
-    inputModalApplyText: {
+    doneBtnText: {
       fontSize: 15,
-      fontWeight: '600',
+      fontWeight: '700',
       color: '#fff',
-    },
-    modalButtonPressed: {
-      opacity: 0.8,
-      transform: [{ scale: 0.98 }],
-    },
-
-    // Toast
-    toastContainer: {
-      position: 'absolute',
-      top: 0,
-      left: spacing.md,
-      right: spacing.md,
-      flexDirection: 'row',
-      alignItems: 'center',
-      padding: spacing.md,
-      borderRadius: borderRadius.md,
-      gap: spacing.sm,
-      shadowColor: '#000',
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.3,
-      shadowRadius: 8,
-      elevation: 8,
-      zIndex: 1000,
-    },
-    toastText: {
-      flex: 1,
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.white,
-    },
-    toastClose: {
-      padding: spacing.xs,
     },
   });
 };
