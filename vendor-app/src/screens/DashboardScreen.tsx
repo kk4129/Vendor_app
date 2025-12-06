@@ -2,6 +2,8 @@
  * Dashboard Screen
  * Main home screen with real-time metrics and quick actions
  * Designed for all ages - large buttons, clear text, simple layout
+ * 
+ * FIXED: Today's Sales now only counts COMPLETED orders
  */
 
 import React, { useState, useEffect } from 'react';
@@ -24,6 +26,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 interface DashboardStats {
   todaySales: number;
   todayOrders: number;
+  completedOrders: number;
   liveOrders: number;
   lowStockAlerts: number;
   expiringItems: number;
@@ -33,6 +36,7 @@ export default function DashboardScreen({ navigation }: any) {
   const [stats, setStats] = useState<DashboardStats>({
     todaySales: 0,
     todayOrders: 0,
+    completedOrders: 0,
     liveOrders: 0,
     lowStockAlerts: 0,
     expiringItems: 0,
@@ -59,21 +63,31 @@ export default function DashboardScreen({ navigation }: any) {
         const orders = ordersRes.data || [];
         
         const today = new Date().toISOString().split('T')[0];
+        
+        // All orders created today
         const todayOrders = orders.filter((o: any) => 
           o.created_at?.startsWith(today)
         );
         
-        const liveOrders = orders.filter((o: any) => 
-          ['pending', 'accepted', 'preparing'].includes(o.status)
+        // Only COMPLETED orders for sales calculation
+        const completedTodayOrders = todayOrders.filter((o: any) => 
+          o.status === 'completed'
         );
         
-        const todaySales = todayOrders.reduce((sum: number, o: any) => 
+        // Live orders (pending, accepted, preparing) - not cancelled or completed
+        const liveOrders = orders.filter((o: any) => 
+          ['pending', 'accepted', 'preparing', 'confirmed', 'ready', 'served'].includes(o.status)
+        );
+        
+        // Calculate sales ONLY from completed orders
+        const todaySales = completedTodayOrders.reduce((sum: number, o: any) => 
           sum + (o.total_amount || 0), 0
         );
         
         setStats({
           todaySales,
           todayOrders: todayOrders.length,
+          completedOrders: completedTodayOrders.length,
           liveOrders: liveOrders.length,
           lowStockAlerts: 0, // TODO: Get from inventory API
           expiringItems: 0, // TODO: Get from inventory API
@@ -96,12 +110,14 @@ export default function DashboardScreen({ navigation }: any) {
   const StatCard = ({ 
     title, 
     value, 
+    subtitle,
     icon, 
     color = colors.blue,
     onPress 
   }: {
     title: string;
     value: string | number;
+    subtitle?: string;
     icon: string;
     color?: string;
     onPress?: () => void;
@@ -119,6 +135,9 @@ export default function DashboardScreen({ navigation }: any) {
               ? `₹${value.toLocaleString('en-IN')}`
               : value}
           </Text>
+          {subtitle ? (
+            <Text style={styles.statCardSubtitle}>{subtitle}</Text>
+          ) : null}
         </View>
         <View style={[styles.statCardIcon, { backgroundColor: color + '20' }]}>
           <Ionicons name={icon as any} size={32} color={color} />
@@ -185,6 +204,7 @@ export default function DashboardScreen({ navigation }: any) {
           <StatCard
             title="Today's Sales"
             value={stats.todaySales}
+            subtitle={`${stats.completedOrders} completed order${stats.completedOrders !== 1 ? 's' : ''}`}
             icon="cash-outline"
             color={colors.blue}
             onPress={() => navigation.navigate('Orders')}
@@ -192,6 +212,7 @@ export default function DashboardScreen({ navigation }: any) {
           <StatCard
             title="Today's Orders"
             value={stats.todayOrders}
+            subtitle={stats.liveOrders > 0 ? `${stats.liveOrders} active` : undefined}
             icon="receipt-outline"
             color="#10B981"
             onPress={() => navigation.navigate('Orders')}
@@ -366,7 +387,11 @@ const styles = StyleSheet.create({
     borderRadius: borderRadius.lg,
     padding: spacing.lg,
     borderLeftWidth: 4,
-    ...commonStyles.card,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
   },
   statCardContent: {
     flexDirection: 'row',
@@ -384,6 +409,11 @@ const styles = StyleSheet.create({
   statCardValue: {
     fontSize: 24,
     fontWeight: 'bold',
+  },
+  statCardSubtitle: {
+    fontSize: 12,
+    color: colors.blackLight,
+    marginTop: 4,
   },
   statCardIcon: {
     width: 56,
@@ -507,4 +537,3 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 });
-

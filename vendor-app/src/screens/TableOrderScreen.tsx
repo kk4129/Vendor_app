@@ -25,6 +25,7 @@
  * 19. Changed checkout button to blue
  * 20. FIXED: Clear Table button visible even when no orders exist
  * 21. FIXED: Clear Table properly changes table status to available
+ * 22. FIXED: Remove item now works correctly using available API methods
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -614,11 +615,24 @@ export default function TableOrderScreen({ route, navigation }: any) {
     }
   };
 
-  // Handle removing an item from a pending order
+  // FIXED: Handle removing an item from a pending order
+  // Uses only available API methods: getOrderById, updateOrderStatus, createOrder
   const handleRemoveItem = async (orderId: string, menuItemId: string, itemIndex: number) => {
+    // Find the order from our local state (already loaded)
     const order = existingOrders.find(o => o.id === orderId);
-    if (!order || order.status !== 'pending') {
+    
+    if (!order) {
+      showToast('Order not found', 'error');
+      return;
+    }
+    
+    if (order.status !== 'pending') {
       showToast('Can only remove items from pending orders', 'warning');
+      return;
+    }
+
+    if (!order.items || order.items.length === 0) {
+      showToast('Order has no items', 'warning');
       return;
     }
 
@@ -626,18 +640,29 @@ export default function TableOrderScreen({ route, navigation }: any) {
       setLoading(true);
       
       // If this is the last item, cancel the entire order
-      if (order.items && order.items.length === 1) {
+      if (order.items.length === 1) {
         await orderAPI.updateOrderStatus(orderId, 'cancelled');
         showToast('Order cancelled (last item removed)', 'success');
       } else {
-        // Remove the item from the order
-        // Note: Reconstruct the remaining items and re-add them to the order
-        const updatedItems = order.items?.filter((_, idx) => idx !== itemIndex) || [];
-        const newSubtotal = updatedItems.reduce((sum, item) => sum + item.total_price, 0);
+        // Create a new order with remaining items and cancel the old one
+        // This is the safest approach when we don't have updateOrder/updateOrderItem APIs
         
-        try {
-          // Use addItemsToOrder to update with remaining items
-          await orderAPI.addItemsToOrder(orderId, updatedItems.map(item => ({
+        // Filter out the item to remove
+        const remainingItems = order.items.filter((_, idx) => idx !== itemIndex);
+        
+        // Recalculate totals
+        const newSubtotal = remainingItems.reduce((sum, item) => sum + (item.total_price || 0), 0);
+        const newTax = newSubtotal * 0.18;
+        const newTotal = newSubtotal + newTax;
+        
+        // Create new order with remaining items
+        const newOrderData = {
+          restaurant_id: restaurantId!,
+          order_type: 'dine_in',
+          order_source: 'pos',
+          table_id: tableId || null,
+          table_number: tableData?.number || null,
+          items: remainingItems.map(item => ({
             menu_item_id: item.menu_item_id,
             item_name: item.item_name,
             quantity: item.quantity,
@@ -645,13 +670,23 @@ export default function TableOrderScreen({ route, navigation }: any) {
             total_price: item.total_price,
             variant: item.variant || null,
             customizations: item.customizations || null,
-          })));
-          showToast('Item removed from order', 'success');
-        } catch (error: any) {
-          // If addItemsToOrder fails, show message
-          console.error('Error updating order:', error);
-          showToast('Item removal not supported by API', 'warning');
-        }
+          })),
+          subtotal: newSubtotal,
+          discount_amount: 0.0,
+          delivery_charges: 0.0,
+          tax_amount: newTax,
+          total_amount: newTotal,
+          payment_method: null,
+          special_instructions: order.special_instructions || null,
+        };
+        
+        // Create new order first
+        await orderAPI.createOrder(newOrderData);
+        
+        // Then cancel the old order
+        await orderAPI.updateOrderStatus(orderId, 'cancelled');
+        
+        showToast('Item removed from order', 'success');
       }
       
       // Reload orders to reflect changes
@@ -772,7 +807,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
                               <Text style={styles.orderItemPriceText}>
                                 {`₹${orderItem.total_price.toFixed(0)}`}
                               </Text>
-                              {order.status === 'pending' && orderItem.menu_item_id ? (
+                              {order.status === 'pending' ? (
                                 <TouchableOpacity
                                   style={styles.removeItemButton}
                                   onPress={() => handleRemoveItem(order.id, orderItem.menu_item_id as string, idx)}
