@@ -6,7 +6,18 @@ import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_CONFIG } from '../config/api';
 import { transformOrder, transformOrders } from '../utils/orderTransform';
-
+import {
+  MenuCategory,
+  MenuItem,
+  CreateCategoryRequest,
+  UpdateCategoryRequest,
+  DeleteCategoryResponse,
+  CreateMenuItemRequest,
+  UpdateMenuItemRequest,
+  GetMenuItemsParams,
+  ToggleAvailabilityResponse,
+  DuplicateItemResponse,
+} from '../types/menu';
 // Create axios instance
 const api = axios.create({
   baseURL: API_CONFIG.BASE_URL,
@@ -71,35 +82,102 @@ export const restaurantAPI = {
 };
 
 // Menu APIs
+// Menu APIs
 export const menuAPI = {
+  // ==========================================================================
   // Categories
+  // ==========================================================================
+  
+  /**
+   * Get all categories for a restaurant
+   * GET /menu/categories/{restaurant_id}
+   */
   getCategories: (restaurantId: string) => 
-    api.get(`/menu/categories/${restaurantId}`),
+    api.get<MenuCategory[]>(`/menu/categories/${restaurantId}`),
   
-  createCategory: (data: any) => 
-    api.post('/menu/categories', data),
+  /**
+   * Create a new category
+   * POST /menu/categories
+   */
+  createCategory: (data: CreateCategoryRequest) => 
+    api.post<MenuCategory>('/menu/categories', data),
   
-  updateCategory: (categoryId: string, data: { name?: string; display_order?: number }) => 
-    api.put(`/menu/categories/${categoryId}`, data),
+  /**
+   * Update a category
+   * PUT /menu/categories/{category_id}
+   */
+  updateCategory: (categoryId: string, data: UpdateCategoryRequest) => 
+    api.put<MenuCategory>(`/menu/categories/${categoryId}`, data),
   
+  /**
+   * Delete a category
+   * DELETE /menu/categories/{category_id}
+   * Note: Items in this category become uncategorized (not deleted)
+   */
   deleteCategory: (categoryId: string) => 
-    api.delete(`/menu/categories/${categoryId}`),
+    api.delete<DeleteCategoryResponse>(`/menu/categories/${categoryId}`),
 
+  // ==========================================================================
   // Menu Items
-  getMenuItems: (restaurantId: string) => 
-    api.get(`/menu/items/${restaurantId}`),
+  // ==========================================================================
   
-  // Note: getMenuItemById removed - backend doesn't have /menu/items/detail/{id} endpoint
-  // EditMenuItemScreen fetches all items and filters by ID instead
+  /**
+   * Get all menu items for a restaurant
+   * GET /menu/items/{restaurant_id}
+   * 
+   * @param restaurantId - Restaurant UUID
+   * @param params - Optional filters (category_id, is_available, search)
+   */
+  getMenuItems: (restaurantId: string, params?: GetMenuItemsParams) => 
+    api.get<MenuItem[]>(`/menu/items/${restaurantId}`, { params }),
   
-  createMenuItem: (data: any) => 
-    api.post('/menu/items', data),
+  /**
+   * Get a single menu item by ID
+   * GET /menu/items/detail/{item_id}
+   */
+  getMenuItemById: (itemId: string) => 
+    api.get<MenuItem>(`/menu/items/detail/${itemId}`),
   
-  updateMenuItem: (itemId: string, data: any) => 
-    api.put(`/menu/items/${itemId}`, data),
+  /**
+   * Create a new menu item
+   * POST /menu/items
+   */
+  createMenuItem: (data: CreateMenuItemRequest) => 
+    api.post<MenuItem>('/menu/items', data),
   
+  /**
+   * Update a menu item
+   * PUT /menu/items/{item_id}
+   * Only provided fields are updated (partial update)
+   */
+  updateMenuItem: (itemId: string, data: UpdateMenuItemRequest) => 
+    api.put<MenuItem>(`/menu/items/${itemId}`, data),
+  
+  /**
+   * Delete a menu item
+   * DELETE /menu/items/{item_id}
+   */
   deleteMenuItem: (itemId: string) => 
     api.delete(`/menu/items/${itemId}`),
+  
+  /**
+   * Toggle item availability (available <-> unavailable)
+   * PUT /menu/items/{item_id}/toggle-availability
+   * 
+   * This is the most common action - ONE tap toggle
+   * No request body needed
+   */
+  toggleAvailability: (itemId: string) => 
+    api.put<ToggleAvailabilityResponse>(`/menu/items/${itemId}/toggle-availability`),
+  
+  /**
+   * Duplicate a menu item
+   * POST /menu/items/{item_id}/duplicate
+   * 
+   * Creates a copy with "(Copy)" appended to name
+   */
+  duplicateMenuItem: (itemId: string) => 
+    api.post<DuplicateItemResponse>(`/menu/items/${itemId}/duplicate`),
 };
 
 // Order APIs
