@@ -7,7 +7,7 @@
  * - Mobile (≤640px): Full-screen menu → tap item → shows content
  * - Tablet/Desktop (>640px): Sidebar + Content layout
  */
-
+import * as Updates from 'expo-updates';
 import React, { useState, useLayoutEffect } from 'react';
 import {
   View,
@@ -16,15 +16,19 @@ import {
   useWindowDimensions,
   ScrollView,
   TouchableOpacity,
+  Platform,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { colors, spacing, borderRadius } from '../../styles/theme';
 
 // Import components
 import AdminSidebar from './AdminSidebar';
 import AdminDashboardContent from './AdminDashboardContent';
-
+import MenuManagement from './MenuManagement';
+import { useAuth } from '../../context/AuthContext';
 // Menu items configuration
 const ADMIN_MENU_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'grid-outline', description: 'Overview & KPIs' },
@@ -82,10 +86,8 @@ export default function AdminPortal({ navigation }: any) {
   // Go back to menu list (mobile) or POS (tablet/desktop)
   const handleBack = () => {
     if (isMobile && activeScreen) {
-      // On mobile, go back to menu list
       setActiveScreen(null);
     } else {
-      // On tablet/desktop, go back to POS
       navigation.navigate('Dashboard');
     }
   };
@@ -95,11 +97,36 @@ export default function AdminPortal({ navigation }: any) {
     navigation.navigate('Dashboard');
   };
 
+  // Logout handler
+  const handleLogout = () => {
+  if (Platform.OS === 'web') {
+    const confirmed = window.confirm('Are you sure you want to logout?');
+    if (confirmed) {
+      logout();
+    }
+  } else {
+    Alert.alert(
+      'Logout',
+      'Are you sure you want to logout?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Logout', style: 'destructive', onPress: () => logout() },
+      ]
+    );
+  }
+};
+
+  
+const { logout } = useAuth();
+
+
   // Render content based on active screen
   const renderContent = () => {
     switch (activeScreen) {
       case 'dashboard':
         return <AdminDashboardContent />;
+      case 'menu':
+        return <MenuManagement />;
       default:
         return (
           <View style={styles.placeholderContainer}>
@@ -175,6 +202,21 @@ export default function AdminPortal({ navigation }: any) {
               <Ionicons name="chevron-forward" size={20} color={colors.blackLight} />
             </TouchableOpacity>
           ))}
+          
+          {/* Logout Button - Mobile */}
+          <TouchableOpacity
+            style={styles.mobileLogoutButton}
+            onPress={handleLogout}
+            activeOpacity={0.7}
+          >
+            <View style={styles.mobileLogoutIcon}>
+              <Ionicons name="log-out-outline" size={24} color="#EF4444" />
+            </View>
+            <View style={styles.mobileMenuText}>
+              <Text style={styles.mobileLogoutLabel}>Logout</Text>
+              <Text style={styles.mobileMenuDescription}>Sign out of your account</Text>
+            </View>
+          </TouchableOpacity>
         </ScrollView>
       </SafeAreaView>
     );
@@ -187,27 +229,37 @@ export default function AdminPortal({ navigation }: any) {
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.layout}>
         {/* Sidebar */}
-        <AdminSidebar
-          activeScreen={activeScreen || 'dashboard'}
-          onNavigate={handleNavigate}
-          onBackToPOS={handleBackToPOS}
-        />
+        {/* Sidebar */}
+<View style={styles.sidebarWrapper}>
+  {/* Scrollable Sidebar Content */}
+  <ScrollView 
+    style={styles.sidebarScroll}
+    showsVerticalScrollIndicator={false}
+  >
+    <AdminSidebar
+      activeScreen={activeScreen || 'dashboard'}
+      onNavigate={handleNavigate}
+      onBackToPOS={handleBackToPOS}
+    />
+  </ScrollView>
+  
+  {/* Logout Button - Fixed at Bottom */}
+  <View style={styles.sidebarFooter}>
+    <TouchableOpacity
+      style={styles.logoutButton}
+      onPress={handleLogout}
+    >
+      <Ionicons name="log-out-outline" size={20} color="#EF4444" />
+      <Text style={styles.logoutText}>Logout</Text>
+    </TouchableOpacity>
+  </View>
+</View>
 
         {/* Main Content Area */}
-        <View style={styles.contentArea}>
-          {/* Header */}
-          <View style={styles.header}>
-            <Text style={styles.headerTitle}>
-              {ADMIN_MENU_ITEMS.find(item => item.id === (activeScreen || 'dashboard'))?.label || 'Dashboard'}
-            </Text>
-            <Text style={styles.headerSubtitle}>
-              {ADMIN_MENU_ITEMS.find(item => item.id === (activeScreen || 'dashboard'))?.description || ''}
-            </Text>
-          </View>
-
-          {/* Content */}
-          {activeScreen ? renderContent() : <AdminDashboardContent />}
-        </View>
+<View style={styles.contentArea}>
+  {/* Content - No header here, each screen has its own */}
+  {activeScreen ? renderContent() : <AdminDashboardContent />}
+</View>
       </View>
     </SafeAreaView>
   );
@@ -275,15 +327,49 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.blackLight,
   },
+  
+  // Mobile Logout Button
+  mobileLogoutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.blackLighter,
+  },
+  mobileLogoutIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: borderRadius.md,
+    backgroundColor: '#FEE2E2',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: spacing.md,
+  },
+  mobileLogoutLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#EF4444',
+    marginBottom: 2,
+  },
 
   // Tablet/Desktop Styles
   layout: {
     flex: 1,
     flexDirection: 'row',
   },
+  sidebarWrapper: {
+  width: 250,
+  backgroundColor: colors.white,
+  borderRightWidth: 1,
+  borderRightColor: colors.blackLighter,
+  flexDirection: 'column',
+},
   contentArea: {
     flex: 1,
     backgroundColor: '#F9FAFB',
+    overflow: 'scroll',
   },
   header: {
     padding: spacing.lg,
@@ -328,4 +414,29 @@ const styles = StyleSheet.create({
     color: colors.blackLight,
     marginTop: spacing.sm,
   },
+  
+  // Sidebar Footer (Desktop/Tablet)
+  sidebarFooter: {
+  padding: spacing.md,
+  borderTopWidth: 1,
+  borderTopColor: colors.blackLighter,
+  backgroundColor: colors.white,  // Ensure solid background
+},
+  logoutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: borderRadius.md,
+    gap: 12,
+  },
+  logoutText: {
+    fontSize: 14,
+    color: '#EF4444',
+    fontWeight: '500',
+  },
+
+sidebarScroll: {
+  flex: 1,
+},
 });
