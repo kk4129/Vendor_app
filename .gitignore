@@ -6,3 +6,37 @@ Thumbs.db
 # IDEs
 .vscode/
 .idea/
+
+# Node modules
+node_modules/
+
+# Python virtual environment
+venv/
+.venv/
+env/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# IDE folders
+.idea/
+.vscode/
+
+# Build outputs
+dist/
+build/
+*.egg-info/
+
+# Environment files
+.env
+.env.local
+
+# Android build folder
+vendor-app/android/
+
+# iOS build folder (for future)
+vendor-app/ios/
+
+# Expo
+.expo/
