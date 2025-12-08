@@ -60,7 +60,13 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
       await AsyncStorage.setItem('access_token', access_token);
       await AsyncStorage.setItem('user', JSON.stringify(user));
 
-      Alert.alert('Success', 'Login successful!');
+      // Verify storage completed before navigating
+      const storedToken = await AsyncStorage.getItem('access_token');
+      if (!storedToken) {
+        throw new Error('Failed to store token');
+      }
+
+      console.log('Token verified in storage, navigating...');
       onLoginSuccess();
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Invalid OTP');
@@ -75,7 +81,7 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
       style={styles.container}
     >
       <View style={styles.content}>
-        
+
         {/* Logo */}
         <View style={styles.logoContainer}>
           <Text style={styles.logo}>ShopInStreet</Text>
@@ -97,7 +103,7 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
                 editable={!loading}
                 autoFocus
               />
-              
+
               <TouchableOpacity
                 style={[styles.button, loading && styles.buttonDisabled]}
                 onPress={handleSendOTP}
