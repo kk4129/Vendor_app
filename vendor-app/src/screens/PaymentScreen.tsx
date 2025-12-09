@@ -393,162 +393,238 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
   const orderSourceDisplay = getOrderSourceDisplay();
 
   // Receipt handlers - Shows restaurant details from backend
-  const generateReceiptHTML = () => `<!DOCTYPE html>
-<html>
-<head>
-  <title>Receipt - ${restaurantDetails.name}</title>
-  <style>
-    body {
-      font-family: 'Courier New', monospace;
-      font-size: 12px;
-      width: 300px;
-      margin: 0 auto;
-      padding: 20px;
+  // Optimized for 2-inch (58mm) thermal printer - ASCII ONLY
+  const generateReceiptHTML = () => {
+    // Strict ASCII sanitizer - only allows printable ASCII characters (32-126)
+    const toASCII = (text: any): string => {
+      if (text === null || text === undefined) return '';
+      // Convert to string first
+      const str = String(text);
+      // Keep only printable ASCII characters (space to tilde)
+      let result = '';
+      for (let i = 0; i < str.length; i++) {
+        const code = str.charCodeAt(i);
+        if (code >= 32 && code <= 126) {
+          result += str.charAt(i);
+        }
+      }
+      return result;
+    };
+
+    // Truncate text to max length
+    const truncate = (text: any, maxLen: number): string => {
+      const clean = toASCII(text);
+      if (clean.length > maxLen) {
+        return clean.substring(0, maxLen - 2) + '..';
+      }
+      return clean;
+    };
+
+    // Format price - ASCII only
+    const formatPrice = (amount: number): string => {
+      return 'Rs.' + amount.toFixed(2);
+    };
+
+    // Format date - ULTRA SAFE, no locale functions, pure ASCII
+    const getDateTime = (): string => {
+      var now = new Date();
+      var day = now.getDate();
+      var month = now.getMonth() + 1;
+      var year = now.getFullYear() % 100;
+      var hours = now.getHours();
+      var mins = now.getMinutes();
+      
+      // Build date string manually - no locale functions
+      var dayStr = day < 10 ? '0' + day : '' + day;
+      var monthStr = month < 10 ? '0' + month : '' + month;
+      var yearStr = year < 10 ? '0' + year : '' + year;
+      
+      // 12-hour format
+      var ampm = hours >= 12 ? 'PM' : 'AM';
+      var hour12 = hours % 12;
+      if (hour12 === 0) hour12 = 12;
+      var hourStr = hour12 < 10 ? '0' + hour12 : '' + hour12;
+      var minStr = mins < 10 ? '0' + mins : '' + mins;
+      
+      // Return simple ASCII string
+      return dayStr + '-' + monthStr + '-' + yearStr + ' ' + hourStr + ':' + minStr + ' ' + ampm;
+    };
+
+    // Get order number - STRICT sanitization character by character
+    var rawOrderNum = String(orders[0]?.order_number || 'NA');
+    var orderNum = '';
+    for (var i = 0; i < rawOrderNum.length && i < 25; i++) {
+      var code = rawOrderNum.charCodeAt(i);
+      if (code >= 32 && code <= 126) {
+        orderNum += rawOrderNum.charAt(i);
+      }
     }
-    .header {
-      text-align: center;
-      margin-bottom: 12px;
+    
+    // Get table number - STRICT sanitization
+    var tableNum = '';
+    if (orders[0]?.table_number) {
+      var rawTableNum = String(orders[0].table_number);
+      for (var j = 0; j < rawTableNum.length && j < 10; j++) {
+        var tcode = rawTableNum.charCodeAt(j);
+        if (tcode >= 32 && tcode <= 126) {
+          tableNum += rawTableNum.charAt(j);
+        }
+      }
     }
-    .restaurant-name {
-      font-size: 18px;
-      font-weight: bold;
-      margin-bottom: 4px;
+
+    // Build items HTML - ULTRA SIMPLE, no flexbox (can cause issues with RawBT)
+    let itemsHTML = '';
+    orders.forEach(function(o) {
+      if (o.items && Array.isArray(o.items)) {
+        o.items.forEach(function(item) {
+          // Extract ONLY safe fields
+          var rawName = String(item.item_name || 'Item');
+          var safeName = '';
+          for (var i = 0; i < rawName.length && i < 20; i++) {
+            var code = rawName.charCodeAt(i);
+            if (code >= 32 && code <= 126) {
+              safeName += rawName.charAt(i);
+            }
+          }
+          
+          var qty = parseInt(String(item.quantity)) || 1;
+          var price = parseFloat(String(item.total_price)) || 0;
+          
+          // Simple table row - no flexbox
+          itemsHTML += '<tr>';
+          itemsHTML += '<td>' + qty + 'x ' + safeName + '</td>';
+          itemsHTML += '<td align="right">Rs.' + price.toFixed(0) + '</td>';
+          itemsHTML += '</tr>';
+        });
+      }
+    });
+
+    // Build the HTML - using TABLE instead of flexbox for RawBT compatibility
+    var html = '';
+    html += '<!DOCTYPE html>';
+    html += '<html>';
+    html += '<head>';
+    html += '<meta charset="us-ascii">';
+    html += '<title>Receipt</title>';
+    html += '<style>';
+    html += '@page{size:58mm auto;margin:0}';
+    html += 'body{font-family:Arial,sans-serif;font-size:11pt;width:58mm;padding:2mm;margin:0}';
+    html += '.c{text-align:center}';
+    html += '.b{font-weight:bold}';
+    html += '.name{font-size:14pt;font-weight:bold;text-align:center;margin-bottom:3mm}';
+    html += '.info{text-align:center;font-size:9pt;line-height:1.5;margin-bottom:2mm}';
+    html += '.badge{text-align:center;font-size:12pt;font-weight:bold;padding:2mm 0;margin:2mm 0;border-top:1px solid #000;border-bottom:1px solid #000}';
+    html += '.orderinfo{text-align:center;font-size:10pt;margin-bottom:2mm;line-height:1.5}';
+    html += '.line{border-bottom:1px dashed #000;margin:2mm 0}';
+    html += '.line2{border-bottom:1px solid #000;margin:2mm 0}';
+    html += 'table{width:100%;border-collapse:collapse;font-size:10pt}';
+    html += 'td{padding:1mm 0}';
+    html += '.totals td{padding:0.5mm 0}';
+    html += '.grand td{font-size:13pt;font-weight:bold;padding:2mm 0}';
+    html += '.footer{text-align:center;font-size:10pt;margin-top:3mm;line-height:1.5}';
+    html += '.thanks{font-size:12pt;font-weight:bold}';
+    html += '.cut{text-align:center;font-size:9pt;margin-top:4mm}';
+    html += '</style>';
+    html += '</head>';
+    html += '<body>';
+    
+    // Restaurant name
+    html += '<div class="name">' + truncate(restaurantDetails.name, 26) + '</div>';
+    
+    // Restaurant info
+    html += '<div class="info">';
+    if (restaurantDetails.address) {
+      html += truncate(restaurantDetails.address, 32) + '<br>';
     }
-    .restaurant-address {
-      font-size: 10px;
-      color: #555;
-      margin-bottom: 2px;
+    if (restaurantDetails.city) {
+      html += truncate(restaurantDetails.city, 15);
+      if (restaurantDetails.state) {
+        html += ', ' + truncate(restaurantDetails.state, 12);
+      }
+      if (restaurantDetails.pincode) {
+        html += ' ' + truncate(restaurantDetails.pincode, 8);
+      }
+      html += '<br>';
     }
-    .restaurant-phone {
-      font-size: 10px;
-      color: #555;
-      margin-bottom: 4px;
+    if (restaurantDetails.phone) {
+      html += 'Tel: ' + truncate(restaurantDetails.phone, 15) + '<br>';
     }
-    .license-info {
-      font-size: 9px;
-      color: #777;
-      margin-bottom: 2px;
+    if (restaurantDetails.gstin) {
+      html += 'GSTIN: ' + truncate(restaurantDetails.gstin, 20) + '<br>';
     }
-    .order-type {
-      font-size: 13px;
-      font-weight: bold;
-      color: #333;
-      margin: 8px 0 3px 0;
-      padding: 4px 8px;
-      background: #f0f0f0;
-      display: inline-block;
-      border-radius: 4px;
+    if (restaurantDetails.fssai_license) {
+      html += 'FSSAI: ' + truncate(restaurantDetails.fssai_license, 20);
     }
-    .order-info {
-      font-size: 11px;
-      color: #555;
+    html += '</div>';
+    
+    // Order type badge - sanitize
+    var rawOrderType = String(orderTypeDisplay || 'Order');
+    var safeOrderType = '';
+    for (var ot = 0; ot < rawOrderType.length && ot < 20; ot++) {
+      var otcode = rawOrderType.charCodeAt(ot);
+      if (otcode >= 32 && otcode <= 126) {
+        safeOrderType += rawOrderType.charAt(ot);
+      }
     }
-    .divider {
-      border-top: 1px dashed #000;
-      margin: 10px 0;
+    html += '<div class="badge">' + safeOrderType + '</div>';
+    
+    // Order info - build each line separately, no hidden data
+    html += '<div class="orderinfo">';
+    html += 'Order ' + orderNum;
+    html += '</div>';
+    
+    if (tableNum && tableNum.length > 0) {
+      html += '<div class="orderinfo">';
+      html += 'Table ' + tableNum;
+      html += '</div>';
     }
-    .divider-double {
-      border-top: 2px solid #000;
-      margin: 10px 0;
+    
+    // Date/time in separate div
+    html += '<div class="orderinfo">';
+    html += getDateTime();
+    html += '</div>';
+    
+    // Items section - using TABLE
+    html += '<div class="line2"></div>';
+    html += '<table>' + itemsHTML + '</table>';
+    html += '<div class="line"></div>';
+    
+    // Totals - using TABLE
+    html += '<table class="totals">';
+    html += '<tr><td>Subtotal</td><td align="right">' + formatPrice(subtotal) + '</td></tr>';
+    html += '<tr><td>Tax GST</td><td align="right">' + formatPrice(taxAmount) + '</td></tr>';
+    if (discount > 0) {
+      html += '<tr><td>Discount</td><td align="right">-' + formatPrice(discount) + '</td></tr>';
     }
-    table {
-      width: 100%;
+    if (gratuity > 0) {
+      html += '<tr><td>Tip</td><td align="right">' + formatPrice(gratuity) + '</td></tr>';
     }
-    td {
-      padding: 3px 0;
-    }
-    .item-name {
-      max-width: 180px;
-    }
-    .total-section td {
-      padding: 2px 0;
-    }
-    .grand-total {
-      font-weight: bold;
-      font-size: 14px;
-    }
-    .footer {
-      text-align: center;
-      margin-top: 15px;
-      font-size: 10px;
-    }
-    .footer-thanks {
-      font-size: 12px;
-      font-weight: bold;
-      margin-bottom: 4px;
-    }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div class="restaurant-name">${restaurantDetails.name}</div>
-    ${restaurantDetails.address ? `<div class="restaurant-address">${restaurantDetails.address}</div>` : ''}
-    ${restaurantDetails.city ? `<div class="restaurant-address">${restaurantDetails.city}${restaurantDetails.state ? `, ${restaurantDetails.state}` : ''} ${restaurantDetails.pincode || ''}</div>` : ''}
-    ${restaurantDetails.phone ? `<div class="restaurant-phone">Tel: ${restaurantDetails.phone}</div>` : ''}
-    ${restaurantDetails.gstin ? `<div class="license-info">GSTIN: ${restaurantDetails.gstin}</div>` : ''}
-    ${restaurantDetails.fssai_license ? `<div class="license-info">FSSAI: ${restaurantDetails.fssai_license}</div>` : ''}
-    <div class="order-type">${orderTypeDisplay}</div>
-    <div class="order-info">Order #${orders[0]?.order_number || 'N/A'}</div>
-    ${orders[0]?.table_number ? `<div class="order-info">Table: ${orders[0].table_number}</div>` : ''}
-    <div class="order-info">${new Date().toLocaleString()}</div>
-  </div>
-  <div class="divider-double"></div>
-  <table>
-    ${orders.map(o => o.items?.map(i => `
-      <tr>
-        <td class="item-name">${i.item_name}${i.variant ? ` (${i.variant})` : ''}</td>
-        <td style="text-align:right">${i.quantity} x ₹${i.unit_price.toFixed(2)}</td>
-      </tr>
-      ${i.customizations?.length ? i.customizations.map(c => `
-        <tr>
-          <td style="font-size:10px;color:#666;padding-left:10px;">• ${c}</td>
-          <td></td>
-        </tr>
-      `).join('') : ''}
-    `).join('')).join('')}
-  </table>
-  <div class="divider"></div>
-  <table class="total-section">
-    <tr>
-      <td>Subtotal:</td>
-      <td style="text-align:right">₹${subtotal.toFixed(2)}</td>
-    </tr>
-    <tr>
-      <td>Tax (GST):</td>
-      <td style="text-align:right">₹${taxAmount.toFixed(2)}</td>
-    </tr>
-    ${discount > 0 ? `
-    <tr>
-      <td>Discount:</td>
-      <td style="text-align:right">-₹${discount.toFixed(2)}</td>
-    </tr>
-    ` : ''}
-    ${gratuity > 0 ? `
-    <tr>
-      <td>Tip:</td>
-      <td style="text-align:right">₹${gratuity.toFixed(2)}</td>
-    </tr>
-    ` : ''}
-  </table>
-  <div class="divider"></div>
-  <table>
-    <tr class="grand-total">
-      <td>TOTAL:</td>
-      <td style="text-align:right">₹${totalAmount.toFixed(2)}</td>
-    </tr>
-    <tr>
-      <td>Payment:</td>
-      <td style="text-align:right">${paymentMethod.toUpperCase()}</td>
-    </tr>
-  </table>
-  <div class="divider-double"></div>
-  <div class="footer">
-    <div class="footer-thanks">Thank you for visiting!</div>
-    <div>Please come again</div>
-    ${orders[0]?.order_source && orders[0].order_source !== 'pos' ? `<div style="margin-top:5px;">Order via: ${orderSourceDisplay}</div>` : ''}
-  </div>
-</body>
-</html>`;
+    html += '</table>';
+    html += '<div class="line"></div>';
+    
+    // Grand total
+    html += '<table class="grand">';
+    html += '<tr><td>TOTAL</td><td align="right">' + formatPrice(totalAmount) + '</td></tr>';
+    html += '</table>';
+    html += '<table class="totals">';
+    html += '<tr><td>Paid by</td><td align="right">' + toASCII(paymentMethod).toUpperCase() + '</td></tr>';
+    html += '</table>';
+    html += '<div class="line2"></div>';
+    
+    // Footer
+    html += '<div class="footer">';
+    html += '<div class="thanks">Thank You!</div>';
+    html += '<div>Visit Again</div>';
+    html += '</div>';
+    
+    // Cut line
+    html += '<div class="cut">--------------------------------</div>';
+    
+    html += '</body>';
+    html += '</html>';
+    
+    return html;
+  };
 
   const handlePrintReceipt = () => {
     setSendingReceipt(true);
