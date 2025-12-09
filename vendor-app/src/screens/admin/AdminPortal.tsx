@@ -1,11 +1,16 @@
 /**
  * AdminPortal.tsx
- * 
+ *
  * WHAT: Main entry point for Admin section
- * 
+ *
  * RESPONSIVE BEHAVIOR:
  * - Mobile (≤640px): Full-screen menu → tap item → shows content
  * - Tablet/Desktop (>640px): Sidebar + Content layout
+ *
+ * CUSTOMER TAB INTEGRATION:
+ * - Renders AdminCustomersContent for customer list
+ * - Renders CustomerDetailScreen when a customer is selected
+ * - Manages selectedCustomerId state for navigation
  */
 import * as Updates from 'expo-updates';
 import React, { useState, useLayoutEffect } from 'react';
@@ -29,6 +34,13 @@ import AdminSidebar from './AdminSidebar';
 import AdminDashboardContent from './AdminDashboardContent';
 import MenuManagement from './MenuManagement';
 import { useAuth } from '../../context/AuthContext';
+
+// =============================================================================
+// CUSTOMER TAB IMPORTS (Step 7 Integration)
+// =============================================================================
+import { AdminCustomersContent } from './AdminCustomersContent';
+import { CustomerDetailScreen } from './CustomerDetailScreen';
+
 // Menu items configuration
 const ADMIN_MENU_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'grid-outline', description: 'Overview & KPIs' },
@@ -43,10 +55,20 @@ const ADMIN_MENU_ITEMS = [
 
 export default function AdminPortal({ navigation }: any) {
   const { width } = useWindowDimensions();
-  
+
   // null = show menu list, string = show that screen's content
   const [activeScreen, setActiveScreen] = useState<string | null>(null);
-  
+
+  // =============================================================================
+  // CUSTOMER TAB STATE (Step 7 Integration)
+  // =============================================================================
+  /**
+   * Selected customer ID for detail view
+   * - null: Show customer list (AdminCustomersContent)
+   * - string: Show customer detail (CustomerDetailScreen)
+   */
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+
   const isMobile = width < 640;
 
   // Hide bottom tabs on mobile
@@ -80,11 +102,28 @@ export default function AdminPortal({ navigation }: any) {
 
   // Navigate to a screen
   const handleNavigate = (screenId: string) => {
+    // =============================================================================
+    // RESET CUSTOMER SELECTION WHEN CHANGING SCREENS (Step 7 Integration)
+    // =============================================================================
+    // Clear selected customer when navigating to a different screen
+    if (screenId !== 'customers') {
+      setSelectedCustomerId(null);
+    }
+
     setActiveScreen(screenId);
   };
 
   // Go back to menu list (mobile) or POS (tablet/desktop)
   const handleBack = () => {
+    // =============================================================================
+    // HANDLE CUSTOMER DETAIL BACK NAVIGATION (Step 7 Integration)
+    // =============================================================================
+    // If viewing customer detail, go back to customer list first
+    if (activeScreen === 'customers' && selectedCustomerId) {
+      setSelectedCustomerId(null);
+      return;
+    }
+
     if (isMobile && activeScreen) {
       setActiveScreen(null);
     } else {
@@ -99,51 +138,93 @@ export default function AdminPortal({ navigation }: any) {
 
   // Logout handler
   const handleLogout = () => {
-  if (Platform.OS === 'web') {
-    const confirmed = window.confirm('Are you sure you want to logout?');
-    if (confirmed) {
-      logout();
-    }
-  } else {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to logout?',
-      [
+    if (Platform.OS === 'web') {
+      const confirmed = window.confirm('Are you sure you want to logout?');
+      if (confirmed) {
+        logout();
+      }
+    } else {
+      Alert.alert('Logout', 'Are you sure you want to logout?', [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Logout', style: 'destructive', onPress: () => logout() },
-      ]
-    );
-  }
-};
+      ]);
+    }
+  };
 
-  
-const { logout } = useAuth();
+  const { logout } = useAuth();
 
-
-  // Render content based on active screen
+  // =============================================================================
+  // RENDER CONTENT (Modified for Customer Tab - Step 7 Integration)
+  // =============================================================================
+  /**
+   * Render content based on active screen
+   * Customer tab has two views:
+   * 1. Customer List (AdminCustomersContent) - when selectedCustomerId is null
+   * 2. Customer Detail (CustomerDetailScreen) - when selectedCustomerId is set
+   */
   const renderContent = () => {
     switch (activeScreen) {
       case 'dashboard':
         return <AdminDashboardContent />;
+
       case 'menu':
         return <MenuManagement />;
+
+      // =============================================================================
+      // CUSTOMER TAB CASE (Step 7 Integration)
+      // =============================================================================
+      case 'customers':
+        // If a customer is selected, show detail screen
+        if (selectedCustomerId) {
+          return (
+            <CustomerDetailScreen
+              customerId={selectedCustomerId}
+              onBack={() => setSelectedCustomerId(null)}
+            />
+          );
+        }
+        // Otherwise, show customer list
+        return (
+          <AdminCustomersContent
+            onCustomerSelect={(customerId: string) => setSelectedCustomerId(customerId)}
+          />
+        );
+
       default:
         return (
           <View style={styles.placeholderContainer}>
             <View style={styles.placeholderCard}>
               <Ionicons
-                name={ADMIN_MENU_ITEMS.find(item => item.id === activeScreen)?.icon as any || 'grid-outline'}
+                name={
+                  (ADMIN_MENU_ITEMS.find((item) => item.id === activeScreen)
+                    ?.icon as any) || 'grid-outline'
+                }
                 size={64}
                 color={colors.blue}
               />
               <Text style={styles.placeholderTitle}>
-                {ADMIN_MENU_ITEMS.find(item => item.id === activeScreen)?.label || 'Dashboard'}
+                {ADMIN_MENU_ITEMS.find((item) => item.id === activeScreen)?.label ||
+                  'Dashboard'}
               </Text>
               <Text style={styles.placeholderText}>Coming soon</Text>
             </View>
           </View>
         );
     }
+  };
+
+  // =============================================================================
+  // GET HEADER TITLE (Modified for Customer Detail - Step 7 Integration)
+  // =============================================================================
+  /**
+   * Get the header title for mobile view
+   * Shows "Customer Detail" when viewing a customer, otherwise shows screen label
+   */
+  const getHeaderTitle = (): string => {
+    if (activeScreen === 'customers' && selectedCustomerId) {
+      return 'Customer Detail';
+    }
+    return ADMIN_MENU_ITEMS.find((item) => item.id === activeScreen)?.label || 'Admin';
   };
 
   // ============================================
@@ -159,9 +240,7 @@ const { logout } = useAuth();
             <TouchableOpacity style={styles.backButtonHeader} onPress={handleBack}>
               <Ionicons name="arrow-back" size={24} color={colors.black} />
             </TouchableOpacity>
-            <Text style={styles.mobileHeaderTitle}>
-              {ADMIN_MENU_ITEMS.find(item => item.id === activeScreen)?.label || 'Admin'}
-            </Text>
+            <Text style={styles.mobileHeaderTitle}>{getHeaderTitle()}</Text>
             <View style={styles.headerSpacer} />
           </View>
 
@@ -202,7 +281,7 @@ const { logout } = useAuth();
               <Ionicons name="chevron-forward" size={20} color={colors.blackLight} />
             </TouchableOpacity>
           ))}
-          
+
           {/* Logout Button - Mobile */}
           <TouchableOpacity
             style={styles.mobileLogoutButton}
@@ -230,36 +309,30 @@ const { logout } = useAuth();
       <View style={styles.layout}>
         {/* Sidebar */}
         {/* Sidebar */}
-<View style={styles.sidebarWrapper}>
-  {/* Scrollable Sidebar Content */}
-  <ScrollView 
-    style={styles.sidebarScroll}
-    showsVerticalScrollIndicator={false}
-  >
-    <AdminSidebar
-      activeScreen={activeScreen || 'dashboard'}
-      onNavigate={handleNavigate}
-      onBackToPOS={handleBackToPOS}
-    />
-  </ScrollView>
-  
-  {/* Logout Button - Fixed at Bottom */}
-  <View style={styles.sidebarFooter}>
-    <TouchableOpacity
-      style={styles.logoutButton}
-      onPress={handleLogout}
-    >
-      <Ionicons name="log-out-outline" size={20} color="#EF4444" />
-      <Text style={styles.logoutText}>Logout</Text>
-    </TouchableOpacity>
-  </View>
-</View>
+        <View style={styles.sidebarWrapper}>
+          {/* Scrollable Sidebar Content */}
+          <ScrollView style={styles.sidebarScroll} showsVerticalScrollIndicator={false}>
+            <AdminSidebar
+              activeScreen={activeScreen || 'dashboard'}
+              onNavigate={handleNavigate}
+              onBackToPOS={handleBackToPOS}
+            />
+          </ScrollView>
+
+          {/* Logout Button - Fixed at Bottom */}
+          <View style={styles.sidebarFooter}>
+            <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+              <Ionicons name="log-out-outline" size={20} color="#EF4444" />
+              <Text style={styles.logoutText}>Logout</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
 
         {/* Main Content Area */}
-<View style={styles.contentArea}>
-  {/* Content - No header here, each screen has its own */}
-  {activeScreen ? renderContent() : <AdminDashboardContent />}
-</View>
+        <View style={styles.contentArea}>
+          {/* Content - No header here, each screen has its own */}
+          {activeScreen ? renderContent() : <AdminDashboardContent />}
+        </View>
       </View>
     </SafeAreaView>
   );
@@ -327,7 +400,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.blackLight,
   },
-  
+
   // Mobile Logout Button
   mobileLogoutButton: {
     flexDirection: 'row',
@@ -360,12 +433,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   sidebarWrapper: {
-  width: 250,
-  backgroundColor: colors.white,
-  borderRightWidth: 1,
-  borderRightColor: colors.blackLighter,
-  flexDirection: 'column',
-},
+    width: 250,
+    backgroundColor: colors.white,
+    borderRightWidth: 1,
+    borderRightColor: colors.blackLighter,
+    flexDirection: 'column',
+  },
   contentArea: {
     flex: 1,
     backgroundColor: '#F9FAFB',
@@ -414,14 +487,14 @@ const styles = StyleSheet.create({
     color: colors.blackLight,
     marginTop: spacing.sm,
   },
-  
+
   // Sidebar Footer (Desktop/Tablet)
   sidebarFooter: {
-  padding: spacing.md,
-  borderTopWidth: 1,
-  borderTopColor: colors.blackLighter,
-  backgroundColor: colors.white,  // Ensure solid background
-},
+    padding: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.blackLighter,
+    backgroundColor: colors.white, // Ensure solid background
+  },
   logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -436,7 +509,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-sidebarScroll: {
-  flex: 1,
-},
+  sidebarScroll: {
+    flex: 1,
+  },
 });
