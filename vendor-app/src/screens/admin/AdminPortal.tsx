@@ -11,9 +11,13 @@
  * - Renders AdminCustomersContent for customer list
  * - Renders CustomerDetailScreen when a customer is selected
  * - Manages selectedCustomerId state for navigation
+ * 
+ * LOYALTY PROGRAM INTEGRATION:
+ * - Renders LoyaltyNavigator for all loyalty sub-screens
+ * - LoyaltyNavigator manages its own internal navigation
  */
 import * as Updates from 'expo-updates';
-import React, { useState, useLayoutEffect } from 'react';
+import React, { useState, useLayoutEffect, useEffect } from 'react';
 import {
   View,
   Text,
@@ -41,6 +45,11 @@ import { useAuth } from '../../context/AuthContext';
 import { AdminCustomersContent } from './AdminCustomersContent';
 import { CustomerDetailScreen } from './CustomerDetailScreen';
 
+// =============================================================================
+// LOYALTY PROGRAM IMPORT (NEW)
+// =============================================================================
+import LoyaltyNavigator from '../../navigation/LoyaltyNavigator';
+
 // Menu items configuration
 const ADMIN_MENU_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'grid-outline', description: 'Overview & KPIs' },
@@ -55,6 +64,11 @@ const ADMIN_MENU_ITEMS = [
 
 export default function AdminPortal({ navigation }: any) {
   const { width } = useWindowDimensions();
+  
+  // =============================================================================
+  // AUTH CONTEXT - Get restaurantId directly from context
+  // =============================================================================
+  const { logout, restaurantId } = useAuth();
 
   // null = show menu list, string = show that screen's content
   const [activeScreen, setActiveScreen] = useState<string | null>(null);
@@ -124,6 +138,10 @@ export default function AdminPortal({ navigation }: any) {
       return;
     }
 
+    // =============================================================================
+    // LOYALTY: Let LoyaltyNavigator handle its own back navigation
+    // On mobile, just go back to menu list
+    // =============================================================================
     if (isMobile && activeScreen) {
       setActiveScreen(null);
     } else {
@@ -151,16 +169,17 @@ export default function AdminPortal({ navigation }: any) {
     }
   };
 
-  const { logout } = useAuth();
-
   // =============================================================================
-  // RENDER CONTENT (Modified for Customer Tab - Step 7 Integration)
+  // RENDER CONTENT (Modified for Customer Tab & Loyalty Program)
   // =============================================================================
   /**
    * Render content based on active screen
    * Customer tab has two views:
    * 1. Customer List (AdminCustomersContent) - when selectedCustomerId is null
    * 2. Customer Detail (CustomerDetailScreen) - when selectedCustomerId is set
+   * 
+   * Loyalty tab:
+   * - LoyaltyNavigator manages its own internal navigation
    */
   const renderContent = () => {
     switch (activeScreen) {
@@ -190,6 +209,39 @@ export default function AdminPortal({ navigation }: any) {
           />
         );
 
+      // =============================================================================
+      // LOYALTY PROGRAM CASE (NEW)
+      // =============================================================================
+      case 'loyalty':
+        // Check if user has a restaurant
+        if (!restaurantId) {
+          return (
+            <View style={styles.placeholderContainer}>
+              <View style={styles.placeholderCard}>
+                <Ionicons name="business-outline" size={64} color={colors.blue} />
+                <Text style={styles.placeholderTitle}>No Restaurant Found</Text>
+                <Text style={styles.placeholderText}>
+                  Please create a restaurant first to use the Loyalty Program.
+                </Text>
+              </View>
+            </View>
+          );
+        }
+        return (
+          <LoyaltyNavigator
+            restaurantId={restaurantId}
+            onBackToPOS={() => {
+              // On mobile, go back to menu list
+              // On tablet/desktop, stay in admin but could navigate to dashboard
+              if (isMobile) {
+                setActiveScreen(null);
+              } else {
+                handleBackToPOS();
+              }
+            }}
+          />
+        );
+
       default:
         return (
           <View style={styles.placeholderContainer}>
@@ -214,17 +266,33 @@ export default function AdminPortal({ navigation }: any) {
   };
 
   // =============================================================================
-  // GET HEADER TITLE (Modified for Customer Detail - Step 7 Integration)
+  // GET HEADER TITLE (Modified for Customer Detail & Loyalty)
   // =============================================================================
   /**
    * Get the header title for mobile view
-   * Shows "Customer Detail" when viewing a customer, otherwise shows screen label
+   * Shows "Customer Detail" when viewing a customer
+   * Shows "Loyalty Program" when in loyalty section (but LoyaltyNavigator has its own header)
    */
   const getHeaderTitle = (): string => {
     if (activeScreen === 'customers' && selectedCustomerId) {
       return 'Customer Detail';
     }
+    // Note: Loyalty screens have their own headers, this is just a fallback
+    if (activeScreen === 'loyalty') {
+      return 'Loyalty Program';
+    }
     return ADMIN_MENU_ITEMS.find((item) => item.id === activeScreen)?.label || 'Admin';
+  };
+
+  // =============================================================================
+  // CHECK IF SCREEN HAS ITS OWN HEADER (NEW)
+  // =============================================================================
+  /**
+   * Some screens (like Loyalty) have their own headers
+   * Don't show the AdminPortal header for these screens on mobile
+   */
+  const screenHasOwnHeader = (): boolean => {
+    return activeScreen === 'loyalty';
   };
 
   // ============================================
@@ -233,6 +301,17 @@ export default function AdminPortal({ navigation }: any) {
   if (isMobile) {
     // If a screen is selected, show that screen's content
     if (activeScreen) {
+      // =============================================================================
+      // LOYALTY: Don't show AdminPortal header, LoyaltyNavigator has its own
+      // =============================================================================
+      if (screenHasOwnHeader()) {
+        return (
+          <SafeAreaView style={styles.container} edges={['top']}>
+            {renderContent()}
+          </SafeAreaView>
+        );
+      }
+
       return (
         <SafeAreaView style={styles.container} edges={['top']}>
           {/* Header with Back Button */}
