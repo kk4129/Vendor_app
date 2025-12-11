@@ -1,11 +1,13 @@
 /**
  * Main App Navigator
  * Authentication flow: LoginScreen first, then Bottom Tab navigation
+ * Bottom tab navigation for easy access
+ * 
+ * CHANGE: Replaced "Settings" (More) tab with "Admin" tab
  */
 
 import React, { useState, useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ActivityIndicator, View } from 'react-native';
@@ -17,6 +19,7 @@ import LoginScreen from '../screens/LoginScreen';
 // Main App Screens
 import DashboardScreen from '../screens/DashboardScreen';
 import SettingsScreen from '../screens/SettingsScreen';
+import AdminPortal from '../screens/admin/AdminPortal';
 
 // Stack navigators for nested screens
 import MenuStackNavigator from './MenuStackNavigator';
@@ -24,17 +27,7 @@ import OrdersStackNavigator from './OrdersStackNavigator';
 import InventoryStackNavigator from './InventoryStackNavigator';
 import POSStackNavigator from './POSStackNavigator';
 
-// Types for navigation
-export type RootTabParamList = {
-  Dashboard: undefined;
-  Menu: undefined;
-  POS: undefined;
-  Orders: undefined;
-  Inventory: undefined;
-  Settings: undefined;
-};
-
-const Tab = createBottomTabNavigator<RootTabParamList>();
+const Tab = createBottomTabNavigator();
 
 // Main Tab Navigator (After Login)
 function MainTabNavigator() {
@@ -113,13 +106,13 @@ function MainTabNavigator() {
         }}
       />
       <Tab.Screen
-        name="Settings"
-        component={SettingsScreen}
+        name="Admin"
+        component={AdminPortal}
         options={{
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="settings" size={size} color={color} />
+            <Ionicons name="analytics" size={size} color={color} />
           ),
-          tabBarLabel: 'More',
+          tabBarLabel: 'Admin',
         }}
       />
     </Tab.Navigator>
