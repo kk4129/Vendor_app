@@ -1,48 +1,43 @@
 /**
  * POS Stack Navigator
+ * 
+ * Flow:
+ * POSMain (Dine-In tables / Quick Serve menu - both embedded)
+ *   ├── TableOrder (after selecting table in Dine-In)
+ *   └── Payment
+ * 
+ * Note: TableLayout is now embedded in POSScreen (Dine-In mode)
+ *       QuickServe is now embedded in POSScreen (Quick Serve mode)
  */
 
 import React from 'react';
 import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
-import TableLayoutScreen from '../screens/TableLayoutScreen';
+import POSScreen from '../screens/POSScreen';
 import TableOrderScreen from '../screens/TableOrderScreen';
-import NewOrderScreen from '../screens/NewOrderScreen';
 import PaymentScreen from '../screens/PaymentScreen';
-import { colors } from '../styles/theme';
 import { Order } from '../types';
 
 // Define the param list for POS stack
 export type POSStackParamList = {
-  TableLayout: {
-    restaurantId?: string;
-  } | undefined;
+  POSMain: undefined;
   TableOrder: {
     tableId: string;
     tableName?: string;
-    restaurantId: string;
+    restaurantId?: string;
     sessionId?: string;
-  };
-  NewOrder: {
-    tableId?: string;
-    tableName?: string;
-    restaurantId: string;
-    sessionId?: string;
-    orderType?: string;
+    table?: any;
   };
   Payment: {
     orders: Order[];
     tableId?: string;
     activeSessionId?: string;
     restaurantId: string;
-    // Note: Don't pass functions via navigation params (non-serializable)
-    // The PaymentScreen will handle navigation back to TableLayout directly
   };
 };
 
-// Export screen props types for use in screens
-export type TableLayoutScreenProps = NativeStackScreenProps<POSStackParamList, 'TableLayout'>;
+// Export screen props types
+export type POSScreenProps = NativeStackScreenProps<POSStackParamList, 'POSMain'>;
 export type TableOrderScreenProps = NativeStackScreenProps<POSStackParamList, 'TableOrder'>;
-export type NewOrderScreenProps = NativeStackScreenProps<POSStackParamList, 'NewOrder'>;
 export type PaymentScreenProps = NativeStackScreenProps<POSStackParamList, 'Payment'>;
 
 const Stack = createNativeStackNavigator<POSStackParamList>();
@@ -54,29 +49,12 @@ export default function POSStackNavigator() {
         headerShown: false,
       }}
     >
-      <Stack.Screen
-        name="TableLayout"
-        component={TableLayoutScreen}
-      />
-      <Stack.Screen
-        name="TableOrder"
-        component={TableOrderScreen}
-        options={{
-          headerShown: false,
-        }}
-      />
-      <Stack.Screen
-        name="NewOrder"
-        component={NewOrderScreen}
-        options={{
-          headerShown: false,
-        }}
-      />
+      <Stack.Screen name="POSMain" component={POSScreen} />
+      <Stack.Screen name="TableOrder" component={TableOrderScreen} />
       <Stack.Screen
         name="Payment"
         component={PaymentScreen}
         options={{
-          headerShown: false,
           presentation: 'fullScreenModal',
         }}
       />

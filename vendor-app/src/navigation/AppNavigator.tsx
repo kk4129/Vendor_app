@@ -1,19 +1,21 @@
 /**
  * Main App Navigator
- * Bottom tab navigation for easy access
+ * Authentication flow: LoginScreen first, then Bottom Tab navigation
  */
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ActivityIndicator, View } from 'react-native';
 import { colors } from '../styles/theme';
 
-// Screens
+// Auth Screen
+import LoginScreen from '../screens/LoginScreen';
+
+// Main App Screens
 import DashboardScreen from '../screens/DashboardScreen';
-import MenuScreen from '../screens/MenuScreen';
-import OrdersScreen from '../screens/OrdersScreen';
-import InventoryScreen from '../screens/InventoryScreen';
 import SettingsScreen from '../screens/SettingsScreen';
 
 // Stack navigators for nested screens
@@ -34,7 +36,8 @@ export type RootTabParamList = {
 
 const Tab = createBottomTabNavigator<RootTabParamList>();
 
-export default function AppNavigator() {
+// Main Tab Navigator (After Login)
+function MainTabNavigator() {
   return (
     <Tab.Navigator
       screenOptions={{
@@ -96,7 +99,7 @@ export default function AppNavigator() {
             <Ionicons name="receipt" size={size} color={color} />
           ),
           tabBarLabel: 'Orders',
-          tabBarBadge: undefined, // Will be set dynamically
+          tabBarBadge: undefined,
         }}
       />
       <Tab.Screen
@@ -121,4 +124,59 @@ export default function AppNavigator() {
       />
     </Tab.Navigator>
   );
+}
+
+// Root Navigator with Auth Check
+export default function AppNavigator() {
+  const [isLoading, setIsLoading] = useState(true);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  useEffect(() => {
+    checkAuthStatus();
+  }, []);
+
+  const checkAuthStatus = async () => {
+    try {
+      // Check if user has a valid token stored
+      const token = await AsyncStorage.getItem('access_token');
+      setIsAuthenticated(!!token);
+    } catch (error) {
+      console.error('Error checking auth status:', error);
+      setIsAuthenticated(false);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Handle successful login
+  const handleLoginSuccess = () => {
+    setIsAuthenticated(true);
+  };
+
+  // Handle logout (can be passed down via context or props)
+  const handleLogout = async () => {
+    try {
+      await AsyncStorage.removeItem('access_token');
+      await AsyncStorage.removeItem('user');
+      setIsAuthenticated(false);
+    } catch (error) {
+      console.error('Error during logout:', error);
+    }
+  };
+
+  // Show loading screen while checking auth status
+  if (isLoading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.white }}>
+        <ActivityIndicator size="large" color={colors.blue} />
+      </View>
+    );
+  }
+
+  // Show LoginScreen if not authenticated, otherwise show main app
+  if (!isAuthenticated) {
+    return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
+  }
+
+  return <MainTabNavigator />;
 }

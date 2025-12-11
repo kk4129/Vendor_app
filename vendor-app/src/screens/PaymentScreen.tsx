@@ -5,6 +5,7 @@
  * - Proper spacing at bottom
  * - Change not displayed in print receipt
  * - All buttons visible without scrolling
+ * - Safe handling of undefined unit_price
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -92,8 +93,22 @@ interface PaymentScreenProps {
 // Bottom nav height constant
 const BOTTOM_NAV_HEIGHT = 60;
 
+// Helper to safely format price - handles undefined/null/NaN
+const safePrice = (value: any): string => {
+  if (value === null || value === undefined) return '0.00';
+  const num = typeof value === 'number' ? value : parseFloat(value);
+  return isNaN(num) ? '0.00' : num.toFixed(2);
+};
+
+// Helper to safely get number - handles undefined/null/NaN
+const safeNumber = (value: any): number => {
+  if (value === null || value === undefined) return 0;
+  const num = typeof value === 'number' ? value : parseFloat(value);
+  return isNaN(num) ? 0 : num;
+};
+
 export default function PaymentScreen({ route, navigation }: PaymentScreenProps) {
-  const { orders, tableId, activeSessionId, restaurantId, restaurant: passedRestaurant } = route.params;
+  const { orders = [], tableId, activeSessionId, restaurantId, restaurant: passedRestaurant } = route.params || {};
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   
@@ -129,6 +144,12 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
 
   const discountInputRef = useRef<TextInput>(null);
   const gratuityInputRef = useRef<TextInput>(null);
+
+  // Debug: Log received orders
+  useEffect(() => {
+    console.log('PaymentScreen received orders:', orders);
+    console.log('PaymentScreen restaurantId:', restaurantId);
+  }, [orders, restaurantId]);
 
   // Fetch restaurant details from backend
   useEffect(() => {
@@ -226,9 +247,23 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
     [screenWidth, screenHeight, isMobile, isTablet, isDesktop, insets, responsiveSizes]
   );
 
-  // Calculations
-  const subtotal = useMemo(() => orders.reduce((sum, order) => sum + (order.subtotal || 0), 0), [orders]);
-  const taxAmount = useMemo(() => orders.reduce((sum, order) => sum + (order.tax_amount || 0), 0), [orders]);
+  // Calculations - with safe number handling
+  // Calculate subtotal from non-cancelled items only
+  const subtotal = useMemo(() => {
+    return orders.reduce((sum, order) => {
+      // Calculate from items, excluding cancelled ones
+      const itemsTotal = (order.items || [])
+        .filter((item: any) => item.status !== 'cancelled')
+        .reduce((itemSum: number, item: any) => {
+          return itemSum + safeNumber(item.total_price);
+        }, 0);
+      // If we have items, use calculated total; otherwise fall back to order.subtotal
+      return sum + (itemsTotal > 0 ? itemsTotal : safeNumber(order.subtotal));
+    }, 0);
+  }, [orders]);
+  
+  // Tax is 18% of subtotal
+  const taxAmount = useMemo(() => subtotal * 0.18, [subtotal]);
   const totalAmount = useMemo(() => subtotal + taxAmount - discount + gratuity, [subtotal, taxAmount, discount, gratuity]);
   const amountReceivedNum = parseFloat(amountReceived) || 0;
   const change = useMemo(() => paymentMethod === 'cash' ? Math.max(0, amountReceivedNum - totalAmount) : 0, [paymentMethod, amountReceivedNum, totalAmount]);
@@ -260,32 +295,52 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
     setLoading(true);
     try {
       let successCount = 0;
+      
+      // Update all orders to completed status
+      // This will also set payment_status to 'paid' in the backend
       for (const order of orders) {
         try {
-          // Use updateOrderStatus endpoint from backend
+          console.log('Completing order:', order.id, order.order_number);
           await orderAPI.updateOrderStatus(order.id, 'completed');
           successCount++;
         } catch (error) {
-          console.error('Failed to update order status:', error);
+          console.error('Failed to complete order:', order.id, error);
         }
       }
+      
+      // Complete the table session if exists
       if (activeSessionId) { 
         try { 
-          await tableAPI.completeSession(activeSessionId, { total_amount: totalAmount, payment_status: 'paid' }); 
+          console.log('Completing session:', activeSessionId);
+          await tableAPI.completeSession(activeSessionId, { 
+            total_amount: totalAmount, 
+            payment_status: 'paid' 
+          }); 
         } catch (error) {
           console.error('Failed to complete session:', error);
         } 
       }
+      
+      // Clear the table - set to available
+      // Note: Backend already handles this when order is completed,
+      // but we call this as a safety measure
       if (tableId) { 
         try { 
+          console.log('Clearing table:', tableId);
           await tableAPI.updateTableStatus(tableId, { status: 'available' }); 
         } catch (error) {
-          console.error('Failed to update table status:', error);
+          console.error('Failed to clear table:', error);
         } 
       }
+      
       setLoading(false);
-      if (successCount > 0) setShowReceiptModal(true);
-      else Alert.alert('Error', 'Payment processing failed.');
+      
+      if (successCount > 0) {
+        console.log(`✅ Payment completed: ${successCount} orders processed`);
+        setShowReceiptModal(true);
+      } else {
+        Alert.alert('Error', 'Payment processing failed.');
+      }
     } catch (e: any) {
       setLoading(false);
       Alert.alert('Error', e.message || 'Payment failed');
@@ -649,10 +704,21 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
 
   const handleDone = () => {
     setShowReceiptModal(false);
-    navigation.reset({ index: 0, routes: [{ name: 'TableLayout', params: { restaurantId } }] });
+    // Navigate back to POS main screen
+    navigation.reset({ index: 0, routes: [{ name: 'POSMain' }] });
   };
 
-  const allItems = useMemo(() => orders.flatMap(order => order.items || []), [orders]);
+  // Get all items, separating active from cancelled
+  const allItems = useMemo(() => {
+    const items = orders.flatMap(order => order.items || []);
+    return items.filter((item: any) => item.status !== 'cancelled');
+  }, [orders]);
+  
+  // Get cancelled items for reference (if needed)
+  const cancelledItems = useMemo(() => {
+    const items = orders.flatMap(order => order.items || []);
+    return items.filter((item: any) => item.status === 'cancelled');
+  }, [orders]);
 
   // LEFT PANEL
   const renderOrderSummary = () => (
@@ -662,7 +728,7 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backBtn} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
           <Ionicons name="arrow-back" size={20} color={THEME.text} />
         </TouchableOpacity>
-        <Text style={styles.leftHeaderTitle}>Quick Serve Detail</Text>
+        <Text style={styles.leftHeaderTitle}>Order Details</Text>
       </View>
 
       {/* Order Banner */}
@@ -671,40 +737,47 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
           Order {orders[0]?.order_number || 'N/A'}›
         </Text>
         <Text style={styles.orderBannerSubtitle}>
-          {orders[0]?.order_type?.replace('_', ' ') || 'dine in'}
+          {orders[0]?.order_type?.replace('_', ' ') || 'Order'}
         </Text>
       </View>
 
       {/* Order Items */}
       <ScrollView style={styles.orderItemsList} showsVerticalScrollIndicator={false}>
-        {allItems.map((item, idx) => (
-          <View key={idx} style={styles.orderItem}>
-            <Text style={styles.orderItemName} numberOfLines={2}>{item.item_name}</Text>
-            <Text style={styles.orderItemPrice}>{item.quantity} x {item.unit_price.toFixed(2)}</Text>
-          </View>
-        ))}
+        {allItems.map((item, idx) => {
+          // Handle both formats: unit_price or calculate from total_price/quantity
+          const qty = safeNumber(item.quantity) || 1;
+          const unitPrice = item.unit_price != null 
+            ? safeNumber(item.unit_price) 
+            : (item.total_price ? safeNumber(item.total_price) / qty : 0);
+          return (
+            <View key={idx} style={styles.orderItem}>
+              <Text style={styles.orderItemName} numberOfLines={2}>{item.item_name || 'Item'}</Text>
+              <Text style={styles.orderItemPrice}>{qty} x {safePrice(unitPrice)}</Text>
+            </View>
+          );
+        })}
       </ScrollView>
 
       {/* Totals */}
       <View style={styles.totalsSection}>
         <View style={styles.totalRow}>
           <Text style={styles.totalLabel}>Subtotal:</Text>
-          <Text style={styles.totalValue}>{subtotal.toFixed(2)}</Text>
+          <Text style={styles.totalValue}>{safePrice(subtotal)}</Text>
         </View>
         <View style={styles.totalRow}>
-          <Text style={styles.totalLabel}>State Tax (8.5%):</Text>
-          <Text style={styles.totalValue}>{taxAmount.toFixed(2)}</Text>
+          <Text style={styles.totalLabel}>Tax (18%):</Text>
+          <Text style={styles.totalValue}>{safePrice(taxAmount)}</Text>
         </View>
         {discount > 0 && (
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Discount:</Text>
-            <Text style={[styles.totalValue, styles.discountValue]}>-{discount.toFixed(2)}</Text>
+            <Text style={[styles.totalValue, styles.discountValue]}>-{safePrice(discount)}</Text>
           </View>
         )}
         {gratuity > 0 && (
           <View style={styles.totalRow}>
             <Text style={styles.totalLabel}>Gratuity:</Text>
-            <Text style={styles.totalValue}>{gratuity.toFixed(2)}</Text>
+            <Text style={styles.totalValue}>{safePrice(gratuity)}</Text>
           </View>
         )}
       </View>
@@ -712,20 +785,20 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
       {/* Grand Total */}
       <View style={styles.grandTotalSection}>
         <Text style={styles.grandTotalLabel}>Total:</Text>
-        <Text style={styles.grandTotalValue}>{totalAmount.toFixed(2)}</Text>
+        <Text style={styles.grandTotalValue}>{safePrice(totalAmount)}</Text>
       </View>
 
       {/* Amount Due */}
       <View style={styles.amountDueSection}>
         <Text style={styles.amountDueLabel}>Amount Due:</Text>
-        <Text style={styles.amountDueValue}>{totalAmount.toFixed(2)}</Text>
+        <Text style={styles.amountDueValue}>{safePrice(totalAmount)}</Text>
       </View>
 
       {/* Change Display */}
       {paymentMethod === 'cash' && amountReceivedNum > 0 && change > 0 && (
         <View style={styles.changeSection}>
           <Text style={styles.changeLabel}>Change Due:</Text>
-          <Text style={styles.changeValue}>₹{change.toFixed(2)}</Text>
+          <Text style={styles.changeValue}>₹{safePrice(change)}</Text>
         </View>
       )}
     </View>
@@ -737,7 +810,7 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
       {/* Mobile Toggle */}
       {isMobile && (
         <TouchableOpacity style={styles.mobileToggle} onPress={() => setShowOrderSummary(!showOrderSummary)}>
-          <Text style={styles.mobileToggleText}>Total: ₹{totalAmount.toFixed(2)}</Text>
+          <Text style={styles.mobileToggleText}>Total: ₹{safePrice(totalAmount)}</Text>
           <Ionicons name={showOrderSummary ? 'chevron-up' : 'chevron-down'} size={18} color={THEME.text} />
         </TouchableOpacity>
       )}
@@ -826,7 +899,7 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
           <Ionicons name="menu" size={16} color={THEME.text} />
           <Text style={styles.checkoutText}>Checkout</Text>
         </View>
-        <Text style={styles.checkoutAmount}>{loading ? 'Processing...' : `₹ ${totalAmount.toFixed(2)}`}</Text>
+        <Text style={styles.checkoutAmount}>{loading ? 'Processing...' : `₹ ${safePrice(totalAmount)}`}</Text>
         <View style={styles.checkoutRight}>
           <Text style={styles.checkoutUser}>Training U.</Text>
           <Ionicons name="person-circle" size={18} color={THEME.text} />
@@ -1011,12 +1084,12 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
             </View>
             <View style={[styles.receiptDetailRow, styles.receiptTotalRow]}>
               <Text style={styles.receiptTotalLabel}>Total Paid</Text>
-              <Text style={styles.receiptTotalValue}>₹{totalAmount.toFixed(2)}</Text>
+              <Text style={styles.receiptTotalValue}>₹{safePrice(totalAmount)}</Text>
             </View>
             {paymentMethod === 'cash' && change > 0 && (
               <View style={styles.receiptChangeRow}>
                 <Text style={styles.receiptChangeLabel}>Change Given</Text>
-                <Text style={styles.receiptChangeValue}>₹{change.toFixed(2)}</Text>
+                <Text style={styles.receiptChangeValue}>₹{safePrice(change)}</Text>
               </View>
             )}
           </View>
