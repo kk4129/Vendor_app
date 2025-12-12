@@ -1,3 +1,9 @@
+/**
+ * App.tsx - Vendor App
+ * 
+ * UPDATED: Passes login(token, user) to LoginScreen
+ */
+
 import React from 'react';
 import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { NavigationContainer } from '@react-navigation/native';
@@ -18,6 +24,10 @@ function AppContent() {
   }
 
   if (!isAuthenticated) {
+    // ==========================================================================
+    // UPDATED: Pass login function that accepts (token, user)
+    // LoginScreen will call: onLoginSuccess(access_token, user)
+    // ==========================================================================
     return <LoginScreen onLoginSuccess={login} />;
   }
 

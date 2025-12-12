@@ -1,5 +1,7 @@
 /**
  * Login Screen - X-style minimalist design
+ * 
+ * UPDATED: Now passes user data to login() for restaurantId support
  */
 
 import React, { useState } from 'react';
@@ -14,13 +16,36 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { authAPI } from '../services/api';
 import { colors, spacing } from '../styles/theme';
 
-interface LoginScreenProps {
-  onLoginSuccess: () => void;
+// =============================================================================
+// TYPES - Updated to accept login with token and user data
+// =============================================================================
+
+/**
+ * User object from backend response
+ */
+interface User {
+  id: string;
+  phone: string;
+  name: string | null;
+  is_verified: boolean;
+  restaurant_id: string | null;
+  restaurant_name: string | null;
 }
+
+interface LoginScreenProps {
+  /**
+   * Called after successful OTP verification
+   * Now accepts token and user data for proper storage
+   */
+  onLoginSuccess: (accessToken: string, userData: User) => Promise<void>;
+}
+
+// =============================================================================
+// COMPONENT
+// =============================================================================
 
 export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
   const [phone, setPhone] = useState('');
@@ -57,17 +82,18 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
       const response = await authAPI.verifyOTP(phone, otp);
       const { access_token, user } = response.data;
 
-      await AsyncStorage.setItem('access_token', access_token);
-      await AsyncStorage.setItem('user', JSON.stringify(user));
-
-      // Verify storage completed before navigating
-      const storedToken = await AsyncStorage.getItem('access_token');
-      if (!storedToken) {
-        throw new Error('Failed to store token');
-      }
-
-      console.log('Token verified in storage, navigating...');
-      onLoginSuccess();
+      // =======================================================================
+      // UPDATED: Pass token and user data to onLoginSuccess
+      // AuthContext.login() will handle storage and state update
+      // =======================================================================
+      console.log('✅ OTP verified, user data:', {
+        userId: user.id,
+        restaurantId: user.restaurant_id,
+        restaurantName: user.restaurant_name,
+      });
+      
+      await onLoginSuccess(access_token, user);
+      
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Invalid OTP');
     } finally {
@@ -166,6 +192,10 @@ export default function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
     </KeyboardAvoidingView>
   );
 }
+
+// =============================================================================
+// STYLES
+// =============================================================================
 
 const styles = StyleSheet.create({
   container: {

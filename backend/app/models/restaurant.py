@@ -100,6 +100,7 @@ class Restaurant(BaseModel):
     # }
     
     # ============================================
+    # ============================================
     # RELATIONSHIPS
     # ============================================
     vendors = relationship("Vendor", back_populates="restaurant")
@@ -113,12 +114,24 @@ class Restaurant(BaseModel):
     waste_logs = relationship("WasteLog", back_populates="restaurant")
     modifier_groups = relationship("ModifierGroup", back_populates="restaurant")
     tables = relationship("Table", back_populates="restaurant")
-    
+    floors = relationship("Floor", back_populates="restaurant", cascade="all, delete-orphan")
+
+    # Loyalty relationships
     loyalty_transactions = relationship(
         "LoyaltyTransaction",
         back_populates="restaurant",
         cascade="all, delete-orphan",
         lazy="dynamic"
+    )
+    loyalty_rewards = relationship(
+        "LoyaltyReward",
+        back_populates="restaurant",
+        cascade="all, delete-orphan"
+    )
+    loyalty_adjustments = relationship(
+        "LoyaltyAdjustment",
+        back_populates="restaurant",
+        cascade="all, delete-orphan"
     )
     # Access: restaurant.loyalty_transactions.all()
     

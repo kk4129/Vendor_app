@@ -8,6 +8,7 @@ from sqlalchemy import select, func, and_, or_
 from typing import List, Optional
 from datetime import datetime, date, timedelta
 import uuid
+from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db
 from app.core.dependencies import get_current_user
@@ -17,8 +18,9 @@ from app.schemas.table_management import (
     TableCreate, TableUpdate, TableResponse, TablePositionUpdate, TableStatusUpdate,
     SessionStart, SessionComplete, SessionResponse,
     ReservationCreate, ReservationUpdate, ReservationResponse,
-    TableDashboardResponse
+    TableDashboardResponse,FloorCreate, FloorUpdate, FloorResponse, FloorWithTables
 )
+from app.models.table_management import Table, TableSession, Reservation, Floor
 
 router = APIRouter()
 
@@ -27,6 +29,8 @@ router = APIRouter()
 # TABLE ENDPOINTS
 # ============================================
 
+
+
 @router.post("/tables", response_model=TableResponse, status_code=201)
 async def create_table(
     table: TableCreate,
@@ -34,11 +38,20 @@ async def create_table(
     current_user: User = Depends(get_current_user)
 ):
     """Create a new table"""
-    new_table = Table(**table.model_dump())
-    db.add(new_table)
-    await db.commit()
-    await db.refresh(new_table)
-    return new_table
+    try:
+        new_table = Table(**table.model_dump())
+        db.add(new_table)
+        await db.commit()
+        await db.refresh(new_table)
+        return new_table
+    except IntegrityError as e:
+        await db.rollback()
+        if "uq_restaurant_table_number" in str(e):
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Table '{table.number}' already exists"
+            )
+        raise HTTPException(status_code=400, detail="Failed to create table")
 
 
 @router.get("/tables/{restaurant_id}", response_model=List[TableResponse])
@@ -545,3 +558,275 @@ async def get_table_dashboard(
         todays_revenue=todays_revenue,
         average_dining_time=int(avg_time)
     )
+
+"""
+Floor API Endpoints
+Add these endpoints to your existing table_management.py router
+
+Location: app/routers/table_management.py
+"""
+
+# ============================================
+# ADD THESE IMPORTS at the top of table_management.py
+# ============================================
+# from app.models.table_management import Table, TableSession, Reservation, Floor
+# from app.schemas.table_management import (
+#     ... existing imports ...,
+#     FloorCreate, FloorUpdate, FloorResponse, FloorWithTables
+# )
+
+
+# ============================================
+# FLOOR ENDPOINTS - Add after TABLE ENDPOINTS section
+# ============================================
+
+@router.post("/floors", response_model=FloorResponse, status_code=201)
+async def create_floor(
+    floor: FloorCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Create a new floor"""
+    # Check if floor name already exists for this restaurant
+    result = await db.execute(
+        select(Floor).where(
+            and_(
+                Floor.restaurant_id == floor.restaurant_id,
+                Floor.name == floor.name
+            )
+        )
+    )
+    existing = result.scalar_one_or_none()
+    
+    if existing:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Floor '{floor.name}' already exists"
+        )
+    
+    # Get next display order
+    result = await db.execute(
+        select(func.max(Floor.display_order)).where(
+            Floor.restaurant_id == floor.restaurant_id
+        )
+    )
+    max_order = result.scalar() or 0
+    
+    new_floor = Floor(
+        restaurant_id=floor.restaurant_id,
+        name=floor.name,
+        display_order=max_order + 1,
+        is_active=floor.is_active if floor.is_active is not None else True
+    )
+    
+    db.add(new_floor)
+    await db.commit()
+    await db.refresh(new_floor)
+    
+    return new_floor
+
+
+@router.get("/floors/{restaurant_id}", response_model=List[FloorWithTables])
+async def get_floors(
+    restaurant_id: uuid.UUID,
+    include_inactive: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Get all floors for a restaurant with table counts"""
+    query = select(Floor).where(Floor.restaurant_id == restaurant_id)
+    
+    if not include_inactive:
+        query = query.where(Floor.is_active == True)
+    
+    result = await db.execute(query.order_by(Floor.display_order))
+    floors = result.scalars().all()
+    
+    # Get table counts for each floor
+    floors_with_counts = []
+    for floor in floors:
+        # Count tables on this floor
+        table_result = await db.execute(
+            select(
+                func.count(Table.id).label('table_count'),
+                func.coalesce(func.sum(Table.capacity), 0).label('total_capacity')
+            ).where(
+                and_(
+                    Table.restaurant_id == restaurant_id,
+                    Table.floor == floor.name,
+                    Table.is_active == True
+                )
+            )
+        )
+        counts = table_result.first()
+        
+        floor_dict = {
+            "id": floor.id,
+            "restaurant_id": floor.restaurant_id,
+            "name": floor.name,
+            "display_order": floor.display_order,
+            "is_active": floor.is_active,
+            "created_at": floor.created_at,
+            "updated_at": floor.updated_at,
+            "table_count": counts.table_count if counts else 0,
+            "total_capacity": int(counts.total_capacity) if counts else 0
+        }
+        floors_with_counts.append(floor_dict)
+    
+    return floors_with_counts
+
+
+@router.get("/floors/detail/{floor_id}", response_model=FloorResponse)
+async def get_floor(
+    floor_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Get single floor"""
+    result = await db.execute(
+        select(Floor).where(Floor.id == floor_id)
+    )
+    floor = result.scalar_one_or_none()
+    
+    if not floor:
+        raise HTTPException(status_code=404, detail="Floor not found")
+    
+    return floor
+
+
+@router.put("/floors/{floor_id}", response_model=FloorResponse)
+async def update_floor(
+    floor_id: uuid.UUID,
+    floor_update: FloorUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Update floor"""
+    result = await db.execute(
+        select(Floor).where(Floor.id == floor_id)
+    )
+    floor = result.scalar_one_or_none()
+    
+    if not floor:
+        raise HTTPException(status_code=404, detail="Floor not found")
+    
+    # Check for duplicate name if name is being changed
+    if floor_update.name and floor_update.name != floor.name:
+        result = await db.execute(
+            select(Floor).where(
+                and_(
+                    Floor.restaurant_id == floor.restaurant_id,
+                    Floor.name == floor_update.name,
+                    Floor.id != floor_id
+                )
+            )
+        )
+        existing = result.scalar_one_or_none()
+        if existing:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Floor '{floor_update.name}' already exists"
+            )
+        
+        # Also update all tables on this floor to use the new name
+        old_name = floor.name
+        await db.execute(
+            Table.__table__.update()
+            .where(
+                and_(
+                    Table.restaurant_id == floor.restaurant_id,
+                    Table.floor == old_name
+                )
+            )
+            .values(floor=floor_update.name)
+        )
+    
+    # Update floor fields
+    update_data = floor_update.model_dump(exclude_unset=True)
+    for field, value in update_data.items():
+        setattr(floor, field, value)
+    
+    await db.commit()
+    await db.refresh(floor)
+    return floor
+
+
+@router.delete("/floors/{floor_id}", status_code=204)
+async def delete_floor(
+    floor_id: uuid.UUID,
+    delete_tables: bool = Query(False, description="Also delete all tables on this floor"),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Delete floor. Optionally delete all tables on this floor."""
+    result = await db.execute(
+        select(Floor).where(Floor.id == floor_id)
+    )
+    floor = result.scalar_one_or_none()
+    
+    if not floor:
+        raise HTTPException(status_code=404, detail="Floor not found")
+    
+    # Check if there are tables on this floor
+    table_result = await db.execute(
+        select(func.count(Table.id)).where(
+            and_(
+                Table.restaurant_id == floor.restaurant_id,
+                Table.floor == floor.name
+            )
+        )
+    )
+    table_count = table_result.scalar() or 0
+    
+    if table_count > 0 and not delete_tables:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Floor has {table_count} tables. Set delete_tables=true to also delete tables."
+        )
+    
+    if delete_tables and table_count > 0:
+        # Delete all tables on this floor
+        await db.execute(
+            Table.__table__.delete().where(
+                and_(
+                    Table.restaurant_id == floor.restaurant_id,
+                    Table.floor == floor.name
+                )
+            )
+        )
+    
+    # Delete the floor
+    await db.delete(floor)
+    await db.commit()
+    return None
+
+
+@router.get("/floors/{restaurant_id}/names", response_model=List[str])
+async def get_floor_names(
+    restaurant_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Get list of floor names for dropdown"""
+    result = await db.execute(
+        select(Floor.name)
+        .where(
+            and_(
+                Floor.restaurant_id == restaurant_id,
+                Floor.is_active == True
+            )
+        )
+        .order_by(Floor.display_order)
+    )
+    floor_names = [row[0] for row in result.fetchall()]
+    
+    # If no floors exist, also check tables for legacy floor names
+    if not floor_names:
+        result = await db.execute(
+            select(Table.floor)
+            .where(Table.restaurant_id == restaurant_id)
+            .distinct()
+        )
+        floor_names = [row[0] for row in result.fetchall() if row[0]]
+    
+    return floor_names
