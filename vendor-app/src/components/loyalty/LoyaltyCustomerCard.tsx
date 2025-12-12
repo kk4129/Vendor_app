@@ -1,33 +1,17 @@
 /**
  * =============================================================================
- * FILE 4: components/loyalty/LoyaltyCustomerCard.tsx
+ * LoyaltyCustomerCard.tsx - Customer Card Component
  * =============================================================================
  * 
- * WHAT IS THIS COMPONENT?
- * -----------------------
- * A card that displays a customer's loyalty information in a list.
- * Shows: name, phone, points, value, orders, spent, status, last activity.
+ * Location: src/components/loyalty/LoyaltyCustomerCard.tsx
  * 
- * WHY IS IT SEPARATE?
- * -------------------
- * 1. REUSABILITY: Used in Customer List, Search Results, Top Customers
- * 2. TOUCHABLE: Handles tap to navigate to customer detail
- * 3. CONSISTENT: Same customer display everywhere
- * 4. FLEXIBLE: Can show/hide elements via props
- * 
- * PROPS:
- * ------
- * - customer: LoyaltyCustomer  → Customer data object
- * - onPress?: () => void       → Tap handler (navigate to detail)
- * - showRank?: number          → Show rank badge (1, 2, 3...)
- * - compact?: boolean          → Smaller version for limited space
- * 
- * USAGE:
- * ------
- * <LoyaltyCustomerCard
- *   customer={customer}
- *   onPress={() => navigation.navigate('CustomerDetail', { id: customer.id })}
- * />
+ * Features:
+ * - Customer avatar with initials
+ * - Name, phone, email display
+ * - Status badge (Active, Inactive, At Risk)
+ * - Points display with star icon
+ * - Stats grid (Orders, Spent, Last Order)
+ * - Optional Adjust Points button
  * 
  * =============================================================================
  */
@@ -41,70 +25,81 @@ import {
   ViewStyle,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { 
-  LoyaltyCustomer, 
-  CustomerStatus,
-  CUSTOMER_STATUS_CONFIG 
-} from '../../types/loyalty';
+
+// Types - adjust path based on your structure
+import type { LoyaltyCustomer, CustomerStatus } from '../../types/loyalty';
+
+// =============================================================================
+// DESIGN TOKENS
+// =============================================================================
+
+const COLORS = {
+  blue: '#2563eb',
+  blueLight: '#eff6ff',
+  green: '#22c55e',
+  greenLight: '#dcfce7',
+  yellow: '#eab308',
+  yellowLight: '#fef9c3',
+  red: '#ef4444',
+  redLight: '#fee2e2',
+  white: '#ffffff',
+  gray50: '#f9fafb',
+  gray100: '#f3f4f6',
+  gray200: '#e5e7eb',
+  gray300: '#d1d5db',
+  gray400: '#9ca3af',
+  gray500: '#6b7280',
+  gray600: '#4b5563',
+  gray700: '#374151',
+  gray900: '#111827',
+};
 
 // =============================================================================
 // TYPES
 // =============================================================================
 
-interface LoyaltyCustomerCardProps {
+export interface LoyaltyCustomerCardProps {
   /** Customer data */
   customer: LoyaltyCustomer;
   
-  /** Optional tap handler */
+  /** Called when card is pressed */
   onPress?: () => void;
   
-  /** Optional rank number (for leaderboard) */
-  showRank?: number;
+  /** Called when Adjust Points button is pressed */
+  onAdjustPress?: () => void;
   
-  /** Compact mode for smaller display */
-  compact?: boolean;
+  /** Show the adjust points button */
+  showAdjustButton?: boolean;
   
-  /** Custom container style */
+  /** Additional styles for container */
   style?: ViewStyle;
-  
-  /** Hide the points value in rupees */
-  hidePointsValue?: boolean;
-  
-  /** Hide the view arrow */
-  hideArrow?: boolean;
 }
 
 // =============================================================================
 // HELPER FUNCTIONS
 // =============================================================================
 
-/**
- * Format currency in Indian Rupees
- */
-const formatCurrency = (amount: number): string => {
+const getInitials = (name: string | null | undefined): string => {
+  if (!name) return '?';
+  const parts = name.trim().split(' ');
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return name.substring(0, 2).toUpperCase();
+};
+
+const formatCurrency = (amount: number | null | undefined): string => {
+  if (amount === null || amount === undefined) return '₹0';
   return `₹${amount.toLocaleString('en-IN')}`;
 };
 
-/**
- * Format points with suffix
- */
-const formatPoints = (points: number): string => {
-  return `${points.toLocaleString()} pts`;
+const formatNumber = (num: number | null | undefined): string => {
+  if (num === null || num === undefined) return '0';
+  return num.toLocaleString('en-IN');
 };
 
-/**
- * Calculate discount value from points
- * Default: 100 points = ₹50
- */
-const calculatePointsValue = (points: number): number => {
-  return Math.floor((points / 100) * 50);
-};
-
-/**
- * Format relative time (e.g., "2 days ago")
- */
-const formatLastOrder = (dateString: string | null): string => {
-  if (!dateString) return 'No orders yet';
+const formatRelativeDate = (dateString: string | null | undefined): string => {
+  if (!dateString) return 'Never';
   
   const date = new Date(dateString);
   const now = new Date();
@@ -113,183 +108,131 @@ const formatLastOrder = (dateString: string | null): string => {
   
   if (diffDays === 0) return 'Today';
   if (diffDays === 1) return 'Yesterday';
-  if (diffDays < 7) return `${diffDays} days ago`;
-  if (diffDays < 30) return `${Math.floor(diffDays / 7)} weeks ago`;
-  if (diffDays < 365) return `${Math.floor(diffDays / 30)} months ago`;
-  return `${Math.floor(diffDays / 365)} years ago`;
+  if (diffDays < 7) return `${diffDays}d ago`;
+  if (diffDays < 30) return `${Math.floor(diffDays / 7)}w ago`;
+  if (diffDays < 365) return `${Math.floor(diffDays / 30)}mo ago`;
+  return `${Math.floor(diffDays / 365)}y ago`;
 };
 
-/**
- * Get rank badge style based on position
- */
-const getRankStyle = (rank: number): { bg: string; text: string } => {
-  switch (rank) {
-    case 1:
-      return { bg: '#fef3c7', text: '#d97706' }; // Gold
-    case 2:
-      return { bg: '#e5e7eb', text: '#4b5563' }; // Silver
-    case 3:
-      return { bg: '#fed7aa', text: '#c2410c' }; // Bronze
+const getStatusConfig = (status: CustomerStatus | string | undefined) => {
+  switch (status) {
+    case 'active':
+      return {
+        label: 'Active',
+        color: COLORS.green,
+        bgColor: COLORS.greenLight,
+      };
+    case 'inactive':
+      return {
+        label: 'Inactive',
+        color: COLORS.gray500,
+        bgColor: COLORS.gray100,
+      };
+    case 'at_risk':
+      return {
+        label: 'At Risk',
+        color: COLORS.yellow,
+        bgColor: COLORS.yellowLight,
+      };
     default:
-      return { bg: '#f3f4f6', text: '#6b7280' }; // Gray
+      return {
+        label: 'Unknown',
+        color: COLORS.gray400,
+        bgColor: COLORS.gray100,
+      };
   }
 };
 
 // =============================================================================
-// SUB-COMPONENTS
-// =============================================================================
-
-/**
- * Status Badge (Active / Inactive / At Risk)
- */
-const StatusBadge: React.FC<{ status: CustomerStatus }> = ({ status }) => {
-  const config = CUSTOMER_STATUS_CONFIG[status];
-  
-  return (
-    <View style={[styles.statusBadge, { backgroundColor: config.backgroundColor }]}>
-      <Text style={[styles.statusText, { color: config.color }]}>
-        {config.label}
-      </Text>
-    </View>
-  );
-};
-
-/**
- * Rank Badge (1st, 2nd, 3rd...)
- */
-const RankBadge: React.FC<{ rank: number }> = ({ rank }) => {
-  const { bg, text } = getRankStyle(rank);
-  
-  return (
-    <View style={[styles.rankBadge, { backgroundColor: bg }]}>
-      <Text style={[styles.rankText, { color: text }]}>
-        {rank}
-      </Text>
-    </View>
-  );
-};
-
-// =============================================================================
-// MAIN COMPONENT
+// COMPONENT
 // =============================================================================
 
 const LoyaltyCustomerCard: React.FC<LoyaltyCustomerCardProps> = ({
   customer,
   onPress,
-  showRank,
-  compact = false,
+  onAdjustPress,
+  showAdjustButton = true,
   style,
-  hidePointsValue = false,
-  hideArrow = false,
 }) => {
-  const pointsValue = calculatePointsValue(customer.loyalty_points);
+  const statusConfig = getStatusConfig(customer.status);
+  const initials = getInitials(customer.name);
   
-  // Compact version
-  if (compact) {
-    return (
-      <TouchableOpacity
-        style={[styles.cardCompact, style]}
-        onPress={onPress}
-        activeOpacity={onPress ? 0.7 : 1}
-        disabled={!onPress}
-      >
-        {/* Rank Badge */}
-        {showRank && <RankBadge rank={showRank} />}
-        
-        {/* Customer Info */}
-        <View style={styles.compactInfo}>
-          <Text style={styles.compactName} numberOfLines={1}>
-            {customer.name || 'Unknown'}
-          </Text>
-          <Text style={styles.compactPhone}>{customer.phone}</Text>
-        </View>
-        
-        {/* Points */}
-        <View style={styles.compactPoints}>
-          <Text style={styles.pointsValue}>{formatPoints(customer.loyalty_points)}</Text>
-        </View>
-      </TouchableOpacity>
-    );
-  }
+  const CardWrapper = onPress ? TouchableOpacity : View;
+  const cardProps = onPress ? { onPress, activeOpacity: 0.7 } : {};
 
-  // Full version
   return (
-    <TouchableOpacity
-      style={[styles.card, style]}
-      onPress={onPress}
-      activeOpacity={onPress ? 0.7 : 1}
-      disabled={!onPress}
-    >
-      {/* Row 1: Avatar, Name, Points, Status */}
-      <View style={styles.row1}>
-        {/* Left: Rank or Avatar */}
-        <View style={styles.avatarContainer}>
-          {showRank ? (
-            <RankBadge rank={showRank} />
-          ) : (
-            <View style={styles.avatar}>
-              <Ionicons name="person" size={20} color="#9ca3af" />
-            </View>
-          )}
+    <CardWrapper style={[styles.container, style]} {...cardProps}>
+      {/* Header Row */}
+      <View style={styles.header}>
+        {/* Avatar */}
+        <View style={styles.avatar}>
+          <Text style={styles.avatarText}>{initials}</Text>
         </View>
         
-        {/* Middle: Name & Phone */}
-        <View style={styles.nameContainer}>
+        {/* Name & Phone */}
+        <View style={styles.customerInfo}>
           <Text style={styles.name} numberOfLines={1}>
             {customer.name || 'Unknown Customer'}
           </Text>
-          <Text style={styles.phone}>{customer.phone}</Text>
+          <Text style={styles.phone}>{customer.phone || 'No phone'}</Text>
         </View>
         
-        {/* Right: Points & Status */}
-        <View style={styles.pointsContainer}>
-          <Text style={styles.pointsValue}>
-            {formatPoints(customer.loyalty_points)}
+        {/* Status Badge */}
+        <View style={[styles.statusBadge, { backgroundColor: statusConfig.bgColor }]}>
+          <View style={[styles.statusDot, { backgroundColor: statusConfig.color }]} />
+          <Text style={[styles.statusText, { color: statusConfig.color }]}>
+            {statusConfig.label}
           </Text>
-          {!hidePointsValue && (
-            <Text style={styles.pointsSubtext}>
-              {formatCurrency(pointsValue)} value
-            </Text>
-          )}
         </View>
-        
-        <StatusBadge status={customer.status} />
       </View>
       
-      {/* Row 2: Stats & Last Order */}
-      <View style={styles.row2}>
-        <View style={styles.statsContainer}>
-          {/* Orders */}
-          <View style={styles.stat}>
-            <Ionicons name="receipt-outline" size={14} color="#9ca3af" />
-            <Text style={styles.statText}>{customer.total_orders} orders</Text>
-          </View>
-          
-          {/* Separator */}
-          <Text style={styles.separator}>·</Text>
-          
-          {/* Total Spent */}
-          <View style={styles.stat}>
-            <Ionicons name="wallet-outline" size={14} color="#9ca3af" />
-            <Text style={styles.statText}>{formatCurrency(customer.total_spent)} spent</Text>
-          </View>
-          
-          {/* Separator */}
-          <Text style={styles.separator}>·</Text>
-          
-          {/* Last Order */}
-          <View style={styles.stat}>
-            <Ionicons name="time-outline" size={14} color="#9ca3af" />
-            <Text style={styles.statText}>Last: {formatLastOrder(customer.last_order_date)}</Text>
-          </View>
+      {/* Points Section */}
+<View style={styles.pointsSection}>
+  <View style={styles.pointsMain}>
+    <Ionicons name="star" size={20} color={COLORS.yellow} />
+    <Text style={styles.pointsValue}>
+      {formatNumber(customer.loyalty_points)}
+    </Text>
+    <Text style={styles.pointsLabel}>points</Text>
+  </View>
+</View>
+      
+      {/* Stats Grid */}
+      <View style={styles.statsGrid}>
+        <View style={styles.statItem}>
+          <Text style={styles.statValue}>{customer.total_orders || 0}</Text>
+          <Text style={styles.statLabel}>Orders</Text>
         </View>
         
-        {/* View Arrow */}
-        {!hideArrow && onPress && (
-          <Ionicons name="chevron-forward" size={20} color="#9ca3af" />
-        )}
+        <View style={styles.statDivider} />
+        
+        <View style={styles.statItem}>
+          <Text style={styles.statValue}>{formatCurrency(customer.total_spent)}</Text>
+          <Text style={styles.statLabel}>Spent</Text>
+        </View>
+        
+        <View style={styles.statDivider} />
+        
+        <View style={styles.statItem}>
+          <Text style={styles.statValue}>
+            {formatRelativeDate(customer.last_order_date)}
+          </Text>
+          <Text style={styles.statLabel}>Last Order</Text>
+        </View>
       </View>
-    </TouchableOpacity>
+      
+      {/* Adjust Points Button */}
+      {showAdjustButton && onAdjustPress && (
+        <TouchableOpacity
+          style={styles.adjustButton}
+          onPress={onAdjustPress}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="add-circle-outline" size={16} color={COLORS.white} />
+          <Text style={styles.adjustButtonText}>Adjust Points</Text>
+        </TouchableOpacity>
+      )}
+    </CardWrapper>
   );
 };
 
@@ -298,79 +241,67 @@ const LoyaltyCustomerCard: React.FC<LoyaltyCustomerCardProps> = ({
 // =============================================================================
 
 const styles = StyleSheet.create({
-  // Full Card
-  card: {
-    backgroundColor: '#ffffff',
+  container: {
+    backgroundColor: COLORS.white,
     borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#f3f4f6',
+    borderColor: COLORS.gray100,
   },
   
-  row1: {
+  // Header
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 12,
   },
   
-  avatarContainer: {
-    marginRight: 12,
-  },
-  
   avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f3f4f6',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: COLORS.blueLight,
     justifyContent: 'center',
     alignItems: 'center',
+    marginRight: 12,
   },
   
-  nameContainer: {
+  avatarText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.blue,
+  },
+  
+  customerInfo: {
     flex: 1,
-    marginRight: 12,
   },
   
   name: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '600',
-    color: '#111827',
-    marginBottom: 2,
+    color: COLORS.gray900,
   },
   
   phone: {
     fontSize: 13,
-    color: '#6b7280',
-  },
-  
-  pointsContainer: {
-    alignItems: 'flex-end',
-    marginRight: 10,
-  },
-  
-  pointsValue: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#1a73e8',
-  },
-  
-  pointsSubtext: {
-    fontSize: 11,
-    color: '#9ca3af',
-    marginTop: 1,
+    color: COLORS.gray500,
+    marginTop: 2,
   },
   
   // Status Badge
   statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 6,
+    borderRadius: 12,
+    gap: 4,
+  },
+  
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   
   statusText: {
@@ -378,90 +309,84 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   
-  // Row 2
-  row2: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#f3f4f6',
-  },
-  
-  statsContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    flexWrap: 'wrap',
-  },
-  
-  stat: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  
-  statText: {
-    fontSize: 12,
-    color: '#6b7280',
-    marginLeft: 4,
-  },
-  
-  separator: {
-    marginHorizontal: 6,
-    color: '#d1d5db',
-    fontSize: 12,
-  },
-  
-  // Rank Badge
-  rankBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  
-  rankText: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  
-  // Compact Card
-  cardCompact: {
-    backgroundColor: '#ffffff',
+  // Points Section
+  pointsSection: {
+    backgroundColor: COLORS.gray50,
     borderRadius: 10,
     padding: 12,
-    marginBottom: 8,
+    marginBottom: 12,
+  },
+  
+  pointsMain: {
     flexDirection: 'row',
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 2,
-    elevation: 1,
-    borderWidth: 1,
-    borderColor: '#f3f4f6',
+    justifyContent: 'center',
+    gap: 6,
   },
   
-  compactInfo: {
+  pointsValue: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: COLORS.gray900,
+  },
+  
+  pointsLabel: {
+    fontSize: 14,
+    color: COLORS.gray500,
+  },
+  
+  lifetimePoints: {
+    fontSize: 11,
+    color: COLORS.gray400,
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  
+  // Stats Grid
+  statsGrid: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  
+  statItem: {
     flex: 1,
-    marginLeft: 10,
+    alignItems: 'center',
   },
   
-  compactName: {
+  statValue: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#111827',
+    color: COLORS.gray900,
   },
   
-  compactPhone: {
-    fontSize: 12,
-    color: '#6b7280',
+  statLabel: {
+    fontSize: 11,
+    color: COLORS.gray400,
     marginTop: 2,
   },
   
-  compactPoints: {
-    alignItems: 'flex-end',
+  statDivider: {
+    width: 1,
+    height: 28,
+    backgroundColor: COLORS.gray200,
+  },
+  
+  // Adjust Button
+  adjustButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.blue,
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
+  },
+  
+  adjustButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.white,
   },
 });
 
@@ -470,7 +395,3 @@ const styles = StyleSheet.create({
 // =============================================================================
 
 export default LoyaltyCustomerCard;
-
-// Named exports
-export { LoyaltyCustomerCard, StatusBadge, RankBadge };
-export type { LoyaltyCustomerCardProps };

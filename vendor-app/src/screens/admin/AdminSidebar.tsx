@@ -1,11 +1,15 @@
 /**
  * AdminSidebar.tsx
  * 
+ * 📁 FILE PATH: src/screens/admin/AdminSidebar.tsx
+ * 
  * WHAT: Left sidebar navigation for Admin Portal
  * WHY: Provides quick navigation between admin sections on tablet/desktop
  * WHEN: Only shown on tablet (≥640px) and desktop (≥1024px)
  * 
  * DESIGN: White background, black text, blue accent (ShopInStreet theme)
+ * 
+ * UPDATED: Added Table Management menu item
  */
 
 import React from 'react';
@@ -40,6 +44,7 @@ const MENU_ITEMS: MenuItem[] = [
   { id: 'customers', label: 'Customers', icon: 'people-outline' },
   { id: 'loyalty', label: 'Loyalty Program', icon: 'gift-outline' },
   { id: 'menu', label: 'Menu Management', icon: 'restaurant-outline' },
+  { id: 'tables', label: 'Table Management', icon: 'grid' },  // NEW - Table Management
   { id: 'inventory', label: 'Inventory', icon: 'cube-outline' },
   { id: 'ai-insights', label: 'AI Insights', icon: 'sparkles-outline' },
   { id: 'settings', label: 'Settings', icon: 'settings-outline' },

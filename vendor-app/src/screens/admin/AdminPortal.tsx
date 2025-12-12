@@ -1,6 +1,8 @@
 /**
  * AdminPortal.tsx
  *
+ * 📁 FILE PATH: src/screens/admin/AdminPortal.tsx
+ * 
  * WHAT: Main entry point for Admin section
  *
  * RESPONSIVE BEHAVIOR:
@@ -15,6 +17,10 @@
  * LOYALTY PROGRAM INTEGRATION:
  * - Renders LoyaltyNavigator for all loyalty sub-screens
  * - LoyaltyNavigator manages its own internal navigation
+ * 
+ * TABLE MANAGEMENT INTEGRATION (NEW):
+ * - Renders TableManagementScreen for table configuration
+ * - Allows restaurant owners to setup tables before using POS
  */
 import * as Updates from 'expo-updates';
 import React, { useState, useLayoutEffect, useEffect } from 'react';
@@ -46,9 +52,14 @@ import { AdminCustomersContent } from './AdminCustomersContent';
 import { CustomerDetailScreen } from './CustomerDetailScreen';
 
 // =============================================================================
-// LOYALTY PROGRAM IMPORT (NEW)
+// LOYALTY PROGRAM IMPORT
 // =============================================================================
-import LoyaltyNavigator from '../../navigation/LoyaltyNavigator';
+import LoyaltyProgram from '../loyalty/tabs/LoyaltyProgram';
+
+// =============================================================================
+// TABLE MANAGEMENT IMPORT (NEW)
+// =============================================================================
+import { TableManagementScreen } from './tablemanagement';
 
 // Menu items configuration
 const ADMIN_MENU_ITEMS = [
@@ -57,6 +68,7 @@ const ADMIN_MENU_ITEMS = [
   { id: 'customers', label: 'Customers', icon: 'people-outline', description: 'Customer Management' },
   { id: 'loyalty', label: 'Loyalty Program', icon: 'gift-outline', description: 'Points & Rewards' },
   { id: 'menu', label: 'Menu Management', icon: 'restaurant-outline', description: 'Items & Categories' },
+  { id: 'tables', label: 'Table Management', icon: 'grid', description: 'Tables & Floors' },  // NEW
   { id: 'inventory', label: 'Inventory', icon: 'cube-outline', description: 'Stock & Vendors' },
   { id: 'ai-insights', label: 'AI Insights', icon: 'sparkles-outline', description: 'Smart Suggestions' },
   { id: 'settings', label: 'Settings', icon: 'settings-outline', description: 'Restaurant Config' },
@@ -170,7 +182,7 @@ export default function AdminPortal({ navigation }: any) {
   };
 
   // =============================================================================
-  // RENDER CONTENT (Modified for Customer Tab & Loyalty Program)
+  // RENDER CONTENT (Modified for Customer Tab, Loyalty Program & Table Management)
   // =============================================================================
   /**
    * Render content based on active screen
@@ -180,6 +192,9 @@ export default function AdminPortal({ navigation }: any) {
    * 
    * Loyalty tab:
    * - LoyaltyNavigator manages its own internal navigation
+   * 
+   * Table Management tab (NEW):
+   * - TableManagementScreen for configuring tables
    */
   const renderContent = () => {
     switch (activeScreen) {
@@ -210,9 +225,39 @@ export default function AdminPortal({ navigation }: any) {
         );
 
       // =============================================================================
-      // LOYALTY PROGRAM CASE (NEW)
+      // LOYALTY PROGRAM CASE
       // =============================================================================
       case 'loyalty':
+  // Check if user has a restaurant
+  if (!restaurantId) {
+    return (
+      <View style={styles.placeholderContainer}>
+        <View style={styles.placeholderCard}>
+          <Ionicons name="business-outline" size={64} color={colors.blue} />
+          <Text style={styles.placeholderTitle}>No Restaurant Found</Text>
+          <Text style={styles.placeholderText}>
+            Please create a restaurant first to use the Loyalty Program.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+  return (
+    <LoyaltyProgram
+      restaurantId={restaurantId}
+      onBack={() => {
+        if (isMobile) {
+          setActiveScreen(null);
+        } else {
+          handleBackToPOS();
+        }
+      }}
+    />
+  );
+      // =============================================================================
+      // TABLE MANAGEMENT CASE (NEW)
+      // =============================================================================
+      case 'tables':
         // Check if user has a restaurant
         if (!restaurantId) {
           return (
@@ -221,24 +266,21 @@ export default function AdminPortal({ navigation }: any) {
                 <Ionicons name="business-outline" size={64} color={colors.blue} />
                 <Text style={styles.placeholderTitle}>No Restaurant Found</Text>
                 <Text style={styles.placeholderText}>
-                  Please create a restaurant first to use the Loyalty Program.
+                  Please create a restaurant first to manage tables.
                 </Text>
               </View>
             </View>
           );
         }
         return (
-          <LoyaltyNavigator
+          <TableManagementScreen
             restaurantId={restaurantId}
-            onBackToPOS={() => {
-              // On mobile, go back to menu list
-              // On tablet/desktop, stay in admin but could navigate to dashboard
+            onBack={() => {
               if (isMobile) {
                 setActiveScreen(null);
-              } else {
-                handleBackToPOS();
               }
             }}
+            isMobile={isMobile}
           />
         );
 
@@ -266,12 +308,13 @@ export default function AdminPortal({ navigation }: any) {
   };
 
   // =============================================================================
-  // GET HEADER TITLE (Modified for Customer Detail & Loyalty)
+  // GET HEADER TITLE (Modified for Customer Detail, Loyalty & Tables)
   // =============================================================================
   /**
    * Get the header title for mobile view
    * Shows "Customer Detail" when viewing a customer
    * Shows "Loyalty Program" when in loyalty section (but LoyaltyNavigator has its own header)
+   * Shows "Table Management" when in tables section
    */
   const getHeaderTitle = (): string => {
     if (activeScreen === 'customers' && selectedCustomerId) {
@@ -281,18 +324,22 @@ export default function AdminPortal({ navigation }: any) {
     if (activeScreen === 'loyalty') {
       return 'Loyalty Program';
     }
+    // Table Management has its own header
+    if (activeScreen === 'tables') {
+      return 'Table Management';
+    }
     return ADMIN_MENU_ITEMS.find((item) => item.id === activeScreen)?.label || 'Admin';
   };
 
   // =============================================================================
-  // CHECK IF SCREEN HAS ITS OWN HEADER (NEW)
+  // CHECK IF SCREEN HAS ITS OWN HEADER (Modified for Table Management)
   // =============================================================================
   /**
-   * Some screens (like Loyalty) have their own headers
+   * Some screens (like Loyalty, Tables) have their own headers
    * Don't show the AdminPortal header for these screens on mobile
    */
   const screenHasOwnHeader = (): boolean => {
-    return activeScreen === 'loyalty';
+    return activeScreen === 'loyalty' || activeScreen === 'tables';
   };
 
   // ============================================
@@ -302,7 +349,7 @@ export default function AdminPortal({ navigation }: any) {
     // If a screen is selected, show that screen's content
     if (activeScreen) {
       // =============================================================================
-      // LOYALTY: Don't show AdminPortal header, LoyaltyNavigator has its own
+      // LOYALTY & TABLES: Don't show AdminPortal header, they have their own
       // =============================================================================
       if (screenHasOwnHeader()) {
         return (

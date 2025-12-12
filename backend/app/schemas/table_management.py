@@ -169,3 +169,57 @@ class TableDashboardResponse(BaseModel):
     active_sessions: int
     todays_revenue: Decimal
     average_dining_time: int
+
+
+    """
+Floor Schemas - Add these to your existing table_management schemas file
+Location: app/schemas/table_management.py
+
+Add these classes to your existing schemas file
+"""
+
+from pydantic import BaseModel, Field
+from typing import Optional
+from datetime import datetime
+import uuid
+
+
+# ============================================
+# FLOOR SCHEMAS - Add to table_management.py
+# ============================================
+
+class FloorBase(BaseModel):
+    """Base floor schema"""
+    name: str = Field(..., min_length=1, max_length=100)
+    display_order: Optional[int] = 0
+    is_active: Optional[bool] = True
+
+
+class FloorCreate(FloorBase):
+    """Schema for creating a floor"""
+    restaurant_id: uuid.UUID
+
+
+class FloorUpdate(BaseModel):
+    """Schema for updating a floor"""
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    display_order: Optional[int] = None
+    is_active: Optional[bool] = None
+
+
+class FloorResponse(FloorBase):
+    """Schema for floor response"""
+    id: uuid.UUID
+    restaurant_id: uuid.UUID
+    table_count: Optional[int] = 0  # Computed field
+    created_at: datetime
+    updated_at: datetime
+    
+    class Config:
+        from_attributes = True
+
+
+class FloorWithTables(FloorResponse):
+    """Floor with table count"""
+    table_count: int = 0
+    total_capacity: int = 0

@@ -114,6 +114,7 @@ class Restaurant(BaseModel):
     waste_logs = relationship("WasteLog", back_populates="restaurant")
     modifier_groups = relationship("ModifierGroup", back_populates="restaurant")
     tables = relationship("Table", back_populates="restaurant")
+    floors = relationship("Floor", back_populates="restaurant", cascade="all, delete-orphan")
 
     # Loyalty relationships
     loyalty_transactions = relationship(

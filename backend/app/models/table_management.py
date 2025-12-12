@@ -1,6 +1,8 @@
 """
 Table Management Models
-SQLAlchemy models for tables, sessions, and reservations
+SQLAlchemy models for tables, floors, sessions, and reservations
+
+Updated: December 11, 2025 - Added Floor model
 """
 from sqlalchemy import Column, String, Integer, DECIMAL, TIMESTAMP, Boolean, Text, ForeignKey, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
@@ -9,6 +11,26 @@ from datetime import datetime
 import uuid
 
 from app.db.base import BaseModel
+
+
+class Floor(BaseModel):
+    """Restaurant floor/section model"""
+    __tablename__ = "floors"
+    
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    restaurant_id = Column(UUID(as_uuid=True), ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False)
+    
+    name = Column(String(100), nullable=False)
+    display_order = Column(Integer, nullable=False, default=0)
+    is_active = Column(Boolean, nullable=False, default=True)
+    
+    # Relationships
+    restaurant = relationship("Restaurant", back_populates="floors")
+    
+    # Unique constraint - floor name must be unique per restaurant
+    __table_args__ = (
+        UniqueConstraint('restaurant_id', 'name', name='uq_restaurant_floor_name'),
+    )
 
 
 class Table(BaseModel):

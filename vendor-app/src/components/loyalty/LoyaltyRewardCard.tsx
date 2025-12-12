@@ -1,44 +1,17 @@
 /**
  * =============================================================================
- * FILE 5: components/loyalty/LoyaltyRewardCard.tsx
+ * LoyaltyRewardCard.tsx - Reward Card Component
  * =============================================================================
  * 
- * WHAT IS THIS COMPONENT?
- * -----------------------
- * A card that displays a loyalty reward that customers can redeem.
- * Used in: Rewards Management (admin), Customer Rewards View
+ * Location: src/components/loyalty/LoyaltyRewardCard.tsx
  * 
- * WHY IS IT SEPARATE?
- * -------------------
- * 1. REUSABILITY: Used in multiple places (admin, customer view)
- * 2. VISUAL: Cards are more engaging than list items for rewards
- * 3. ACTIONS: Edit/Enable/Disable buttons built-in
- * 4. STATUS: Shows Active, Inactive, Expired, Sold Out
- * 
- * PROPS:
- * ------
- * - reward: LoyaltyReward      → Reward data object
- * - onEdit?: () => void        → Edit button handler
- * - onToggle?: () => void      → Enable/Disable handler
- * - onPress?: () => void       → Card tap handler (for customer view)
- * - isAdmin?: boolean          → Show admin actions (Edit/Toggle)
- * - showRedemptionCount?: bool → Show "X redeemed" text
- * 
- * USAGE:
- * ------
- * // Admin view with actions
- * <LoyaltyRewardCard
- *   reward={reward}
- *   isAdmin={true}
- *   onEdit={() => openEditModal(reward)}
- *   onToggle={() => toggleReward(reward.id)}
- * />
- * 
- * // Customer view (tap to redeem)
- * <LoyaltyRewardCard
- *   reward={reward}
- *   onPress={() => redeemReward(reward)}
- * />
+ * Features:
+ * - Reward type icon with colored background
+ * - Reward name and description
+ * - Points required badge
+ * - Reward value display (formatted per type)
+ * - Admin mode: Edit and Toggle buttons
+ * - Customer mode: Redeem button with affordability check
  * 
  * =============================================================================
  */
@@ -50,341 +23,296 @@ import {
   StyleSheet,
   TouchableOpacity,
   ViewStyle,
-  Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { 
-  LoyaltyReward, 
-  RewardType,
-  REWARD_TYPE_LABELS 
-} from '../../types/loyalty';
+
+// Types - adjust path based on your structure
+import type { LoyaltyReward, RewardType } from '../../types/loyalty';
+
+// =============================================================================
+// DESIGN TOKENS
+// =============================================================================
+
+const COLORS = {
+  blue: '#2563eb',
+  blueLight: '#eff6ff',
+  green: '#22c55e',
+  greenLight: '#dcfce7',
+  yellow: '#eab308',
+  yellowLight: '#fef9c3',
+  orange: '#f97316',
+  orangeLight: '#ffedd5',
+  red: '#ef4444',
+  redLight: '#fee2e2',
+  purple: '#8b5cf6',
+  purpleLight: '#f3e8ff',
+  white: '#ffffff',
+  gray50: '#f9fafb',
+  gray100: '#f3f4f6',
+  gray200: '#e5e7eb',
+  gray300: '#d1d5db',
+  gray400: '#9ca3af',
+  gray500: '#6b7280',
+  gray600: '#4b5563',
+  gray700: '#374151',
+  gray900: '#111827',
+};
 
 // =============================================================================
 // TYPES
 // =============================================================================
 
-interface LoyaltyRewardCardProps {
+export interface LoyaltyRewardCardProps {
   /** Reward data */
   reward: LoyaltyReward;
   
-  /** Edit button handler (admin) */
-  onEdit?: () => void;
-  
-  /** Enable/Disable toggle handler (admin) */
-  onToggle?: () => void;
-  
-  /** Card tap handler (customer view) */
-  onPress?: () => void;
-  
-  /** Show admin actions (Edit, Toggle) */
+  /** Admin mode - shows edit/toggle buttons */
   isAdmin?: boolean;
   
-  /** Show redemption count */
-  showRedemptionCount?: boolean;
+  /** Called when edit button is pressed (admin mode) */
+  onEdit?: () => void;
   
-  /** Custom container style */
-  style?: ViewStyle;
+  /** Called when toggle button is pressed (admin mode) */
+  onToggle?: () => void;
   
-  /** Compact mode */
-  compact?: boolean;
+  /** Called when redeem button is pressed (customer mode) */
+  onRedeem?: () => void;
   
-  /** Customer's current points (to show if affordable) */
+  /** Customer's current points (for affordability check in customer mode) */
   customerPoints?: number;
+  
+  /** Additional styles for container */
+  style?: ViewStyle;
 }
 
 // =============================================================================
 // HELPER FUNCTIONS
 // =============================================================================
 
-/**
- * Get icon for reward type
- */
-const getRewardIcon = (type: RewardType): keyof typeof Ionicons.glyphMap => {
-  const icons: Record<RewardType, keyof typeof Ionicons.glyphMap> = {
-    free_item: 'fast-food-outline',
-    discount_flat: 'pricetag-outline',
-    discount_percent: 'trending-down-outline',
-    free_delivery: 'bicycle-outline',
-    upgrade: 'arrow-up-circle-outline',
-  };
-  return icons[type] || 'gift-outline';
-};
-
-/**
- * Get icon color based on reward type
- */
-const getRewardColor = (type: RewardType): string => {
-  const colors: Record<RewardType, string> = {
-    free_item: '#22c55e',      // Green
-    discount_flat: '#3b82f6',  // Blue
-    discount_percent: '#8b5cf6', // Purple
-    free_delivery: '#f59e0b',  // Orange
-    upgrade: '#ec4899',        // Pink
-  };
-  return colors[type] || '#6b7280';
-};
-
-/**
- * Format reward value for display
- * 
- * Note: reward_value is a union type, so we cast to Record<string, any>
- * for safe property access since the actual shape depends on reward_type
- */
-const formatRewardValue = (reward: LoyaltyReward): string => {
-  const { reward_type, reward_value } = reward;
-  
-  // Cast to generic object for safe property access
-  const value = reward_value as Record<string, any> | null;
-  
-  if (!value) return 'Reward';
-  
-  switch (reward_type) {
+const getRewardTypeConfig = (type: RewardType | string) => {
+  switch (type) {
     case 'free_item':
-      return value.menu_item_name || 'Free Item';
+      return {
+        icon: 'fast-food',
+        color: COLORS.orange,
+        bgColor: COLORS.orangeLight,
+        label: 'Free Item',
+      };
+    case 'discount_flat':
+      return {
+        icon: 'pricetag',
+        color: COLORS.blue,
+        bgColor: COLORS.blueLight,
+        label: 'Flat Discount',
+      };
+    case 'discount_percent':
+      return {
+        icon: 'trending-down',
+        color: COLORS.purple,
+        bgColor: COLORS.purpleLight,
+        label: '% Discount',
+      };
+    case 'free_delivery':
+      return {
+        icon: 'bicycle',
+        color: COLORS.green,
+        bgColor: COLORS.greenLight,
+        label: 'Free Delivery',
+      };
+    case 'upgrade':
+      return {
+        icon: 'arrow-up-circle',
+        color: COLORS.yellow,
+        bgColor: COLORS.yellowLight,
+        label: 'Upgrade',
+      };
+    default:
+      return {
+        icon: 'gift',
+        color: COLORS.gray500,
+        bgColor: COLORS.gray100,
+        label: 'Reward',
+      };
+  }
+};
+
+const formatRewardValue = (reward: LoyaltyReward): string => {
+  const value = reward.reward_value as Record<string, any>;
+  
+  if (!value) return '';
+  
+  switch (reward.reward_type) {
     case 'discount_flat':
       return `₹${value.amount || 0} off`;
     case 'discount_percent':
-      const maxText = value.max_discount ? ` (max ₹${value.max_discount})` : '';
-      return `${value.percent || 0}% off${maxText}`;
+      const percent = `${value.percent || 0}% off`;
+      if (value.max_discount) {
+        return `${percent} (max ₹${value.max_discount})`;
+      }
+      return percent;
+    case 'free_item':
+      return value.menu_item_name || value.item_name || 'Free item';
     case 'free_delivery':
-      return 'Free Delivery';
+      return 'Free delivery';
     case 'upgrade':
-      return `${value.from_item || ''} → ${value.to_item || ''}`;
+      return 'Free upgrade';
     default:
-      return 'Reward';
+      return '';
   }
 };
 
-/**
- * Get status badge info
- */
-const getStatusBadge = (reward: LoyaltyReward): { 
-  label: string; 
-  color: string; 
-  bgColor: string 
-} => {
-  if (!reward.is_active) {
-    return { label: 'Inactive', color: '#6b7280', bgColor: '#f3f4f6' };
-  }
-  if (reward.is_expired) {
-    return { label: 'Expired', color: '#dc2626', bgColor: '#fee2e2' };
-  }
-  if (reward.is_sold_out) {
-    return { label: 'Sold Out', color: '#c2410c', bgColor: '#ffedd5' };
-  }
-  return { label: 'Active', color: '#15803d', bgColor: '#dcfce7' };
-};
-
-/**
- * Format remaining text
- */
-const formatRemaining = (reward: LoyaltyReward): string | null => {
-  if (reward.usage_limit === null) return null;
-  const remaining = reward.remaining_redemptions || 0;
-  return `${remaining} left`;
-};
-
-/**
- * Format validity period
- */
-const formatValidity = (reward: LoyaltyReward): string | null => {
-  if (!reward.valid_until) return null;
-  
-  const endDate = new Date(reward.valid_until);
-  const now = new Date();
-  const diffDays = Math.ceil((endDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-  
-  if (diffDays < 0) return 'Expired';
-  if (diffDays === 0) return 'Ends today';
-  if (diffDays === 1) return 'Ends tomorrow';
-  if (diffDays <= 7) return `${diffDays} days left`;
-  
-  return `Until ${endDate.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}`;
+const formatNumber = (num: number | null | undefined): string => {
+  if (num === null || num === undefined) return '0';
+  return num.toLocaleString('en-IN');
 };
 
 // =============================================================================
-// MAIN COMPONENT
+// COMPONENT
 // =============================================================================
 
 const LoyaltyRewardCard: React.FC<LoyaltyRewardCardProps> = ({
   reward,
+  isAdmin = false,
   onEdit,
   onToggle,
-  onPress,
-  isAdmin = false,
-  showRedemptionCount = true,
+  onRedeem,
+  customerPoints = 0,
   style,
-  compact = false,
-  customerPoints,
 }) => {
-  const statusBadge = getStatusBadge(reward);
-  const rewardColor = getRewardColor(reward.reward_type);
-  const rewardIcon = getRewardIcon(reward.reward_type);
-  const remaining = formatRemaining(reward);
-  const validity = formatValidity(reward);
-  
-  // Check if customer can afford this reward
-  const canAfford = customerPoints !== undefined && customerPoints >= reward.points_required;
-  const isAvailable = reward.is_available && (!customerPoints || canAfford);
-  
-  // Determine opacity for unavailable/inactive
-  const cardOpacity = reward.is_active && !reward.is_expired ? 1 : 0.6;
+  const typeConfig = getRewardTypeConfig(reward.reward_type);
+  const rewardValue = formatRewardValue(reward);
+  const canAfford = customerPoints >= (reward.points_required || 0);
+  const pointsNeeded = (reward.points_required || 0) - customerPoints;
 
-  // Compact version for customer view
-  if (compact) {
-    return (
-      <TouchableOpacity
-        style={[
-          styles.cardCompact, 
-          { opacity: cardOpacity },
-          !isAvailable && styles.cardUnavailable,
-          style
-        ]}
-        onPress={onPress}
-        activeOpacity={onPress ? 0.7 : 1}
-        disabled={!onPress || !isAvailable}
-      >
-        {/* Icon */}
-        <View style={[styles.iconCompact, { backgroundColor: `${rewardColor}15` }]}>
-          <Ionicons name={rewardIcon} size={24} color={rewardColor} />
-        </View>
-        
-        {/* Info */}
-        <View style={styles.infoCompact}>
-          <Text style={styles.nameCompact} numberOfLines={1}>{reward.name}</Text>
-          <Text style={styles.typeCompact}>{formatRewardValue(reward)}</Text>
-        </View>
-        
-        {/* Points */}
-        <View style={styles.pointsCompact}>
-          <Text style={[styles.pointsValueCompact, !canAfford && customerPoints !== undefined && styles.pointsInsufficient]}>
-            {reward.points_required}
-          </Text>
-          <Text style={styles.pointsLabelCompact}>pts</Text>
-        </View>
-      </TouchableOpacity>
-    );
-  }
-
-  // Full card
   return (
-    <TouchableOpacity
-      style={[styles.card, { opacity: cardOpacity }, style]}
-      onPress={onPress}
-      activeOpacity={onPress && !isAdmin ? 0.7 : 1}
-      disabled={!onPress || isAdmin}
-    >
-      {/* Header: Icon + Status Badge */}
+    <View style={[styles.container, style]}>
+      {/* Header Row */}
       <View style={styles.header}>
-        <View style={[styles.iconContainer, { backgroundColor: `${rewardColor}15` }]}>
-          <Ionicons name={rewardIcon} size={28} color={rewardColor} />
+        {/* Type Icon */}
+        <View style={[styles.iconContainer, { backgroundColor: typeConfig.bgColor }]}>
+          <Ionicons name={typeConfig.icon as any} size={24} color={typeConfig.color} />
         </View>
         
-        <View style={[styles.statusBadge, { backgroundColor: statusBadge.bgColor }]}>
-          <Text style={[styles.statusText, { color: statusBadge.color }]}>
-            {statusBadge.label}
-          </Text>
-        </View>
+        {/* Status Badge (Admin only) */}
+        {isAdmin && (
+          <View style={[
+            styles.statusBadge,
+            { backgroundColor: reward.is_active ? COLORS.greenLight : COLORS.gray100 }
+          ]}>
+            <View style={[
+              styles.statusDot,
+              { backgroundColor: reward.is_active ? COLORS.green : COLORS.gray400 }
+            ]} />
+            <Text style={[
+              styles.statusText,
+              { color: reward.is_active ? COLORS.green : COLORS.gray500 }
+            ]}>
+              {reward.is_active ? 'Active' : 'Inactive'}
+            </Text>
+          </View>
+        )}
       </View>
       
-      {/* Image (if available) */}
-      {reward.image_url && (
-        <Image
-          source={{ uri: reward.image_url }}
-          style={styles.image}
-          resizeMode="cover"
-        />
-      )}
+      {/* Reward Name */}
+      <Text style={styles.name} numberOfLines={2}>
+        {reward.name || 'Reward'}
+      </Text>
       
-      {/* Name & Type */}
-      <Text style={styles.name} numberOfLines={2}>{reward.name}</Text>
-      <Text style={styles.type}>{REWARD_TYPE_LABELS[reward.reward_type]}</Text>
+      {/* Reward Value */}
+      <Text style={styles.value}>{rewardValue}</Text>
       
-      {/* Description (if available) */}
+      {/* Description */}
       {reward.description && (
         <Text style={styles.description} numberOfLines={2}>
           {reward.description}
         </Text>
       )}
       
-      {/* Value Display */}
-      <View style={styles.valueContainer}>
-        <Text style={styles.valueText}>{formatRewardValue(reward)}</Text>
+      {/* Points Required */}
+      <View style={styles.pointsBadge}>
+        <Ionicons name="star" size={14} color={COLORS.white} />
+        <Text style={styles.pointsText}>
+          {formatNumber(reward.points_required)} pts
+        </Text>
       </View>
       
-      {/* Points & Stats */}
-      <View style={styles.statsRow}>
-        <View style={styles.pointsContainer}>
-          <Text style={styles.pointsValue}>{reward.points_required.toLocaleString()}</Text>
-          <Text style={styles.pointsLabel}>points</Text>
-        </View>
-        
-        {showRedemptionCount && (
-          <Text style={styles.redemptionCount}>
-            {reward.usage_count} redeemed
-          </Text>
-        )}
+      {/* Type Badge */}
+      <View style={[styles.typeBadge, { backgroundColor: typeConfig.bgColor }]}>
+        <Text style={[styles.typeBadgeText, { color: typeConfig.color }]}>
+          {typeConfig.label}
+        </Text>
       </View>
-      
-      {/* Additional Info Row */}
-      {(remaining || validity) && (
-        <View style={styles.infoRow}>
-          {remaining && (
-            <View style={styles.infoBadge}>
-              <Ionicons name="layers-outline" size={12} color="#6b7280" />
-              <Text style={styles.infoText}>{remaining}</Text>
-            </View>
-          )}
-          {validity && (
-            <View style={styles.infoBadge}>
-              <Ionicons name="calendar-outline" size={12} color="#6b7280" />
-              <Text style={styles.infoText}>{validity}</Text>
-            </View>
-          )}
-        </View>
-      )}
-      
-      {/* Customer Points Indicator */}
-      {customerPoints !== undefined && (
-        <View style={[styles.affordBadge, canAfford ? styles.canAfford : styles.cannotAfford]}>
-          <Ionicons 
-            name={canAfford ? 'checkmark-circle' : 'close-circle'} 
-            size={14} 
-            color={canAfford ? '#15803d' : '#dc2626'} 
-          />
-          <Text style={[styles.affordText, { color: canAfford ? '#15803d' : '#dc2626' }]}>
-            {canAfford ? 'You can redeem!' : `Need ${reward.points_required - customerPoints} more pts`}
-          </Text>
-        </View>
-      )}
       
       {/* Admin Actions */}
       {isAdmin && (
-        <View style={styles.actions}>
+        <View style={styles.adminActions}>
           {onEdit && (
-            <TouchableOpacity style={styles.actionButton} onPress={onEdit}>
-              <Ionicons name="pencil-outline" size={16} color="#1a73e8" />
-              <Text style={styles.actionTextPrimary}>Edit</Text>
+            <TouchableOpacity
+              style={styles.editButton}
+              onPress={onEdit}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="pencil" size={16} color={COLORS.blue} />
+              <Text style={styles.editButtonText}>Edit</Text>
             </TouchableOpacity>
           )}
+          
           {onToggle && (
-            <TouchableOpacity 
-              style={[styles.actionButton, styles.actionButtonSecondary]} 
+            <TouchableOpacity
+              style={[
+                styles.toggleButton,
+                { backgroundColor: reward.is_active ? COLORS.gray100 : COLORS.greenLight }
+              ]}
               onPress={onToggle}
+              activeOpacity={0.7}
             >
-              <Ionicons 
-                name={reward.is_active ? 'pause-outline' : 'play-outline'} 
-                size={16} 
-                color="#6b7280" 
+              <Ionicons
+                name={reward.is_active ? 'eye-off' : 'eye'}
+                size={16}
+                color={reward.is_active ? COLORS.gray600 : COLORS.green}
               />
-              <Text style={styles.actionTextSecondary}>
+              <Text style={[
+                styles.toggleButtonText,
+                { color: reward.is_active ? COLORS.gray600 : COLORS.green }
+              ]}>
                 {reward.is_active ? 'Disable' : 'Enable'}
               </Text>
             </TouchableOpacity>
           )}
         </View>
       )}
-    </TouchableOpacity>
+      
+      {/* Customer Redeem Button */}
+      {!isAdmin && onRedeem && (
+        <TouchableOpacity
+          style={[
+            styles.redeemButton,
+            !canAfford && styles.redeemButtonDisabled
+          ]}
+          onPress={onRedeem}
+          disabled={!canAfford}
+          activeOpacity={0.7}
+        >
+          {canAfford ? (
+            <>
+              <Ionicons name="gift" size={16} color={COLORS.white} />
+              <Text style={styles.redeemButtonText}>Redeem</Text>
+            </>
+          ) : (
+            <Text style={styles.redeemButtonTextDisabled}>
+              Need {formatNumber(pointsNeeded)} more pts
+            </Text>
+          )}
+        </TouchableOpacity>
+      )}
+      
+      {/* Usage Count (Admin only) */}
+      {isAdmin && reward.usage_count !== undefined && (
+        <Text style={styles.usageCount}>
+          {reward.usage_count} redemption{reward.usage_count !== 1 ? 's' : ''}
+        </Text>
+      )}
+    </View>
   );
 };
 
@@ -393,20 +321,15 @@ const LoyaltyRewardCard: React.FC<LoyaltyRewardCardProps> = ({
 // =============================================================================
 
 const styles = StyleSheet.create({
-  // Full Card
-  card: {
-    backgroundColor: '#ffffff',
+  container: {
+    backgroundColor: COLORS.white,
     borderRadius: 12,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.05,
-    shadowRadius: 3,
-    elevation: 2,
+    padding: 14,
     borderWidth: 1,
-    borderColor: '#f3f4f6',
+    borderColor: COLORS.gray100,
   },
   
+  // Header
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -415,197 +338,6 @@ const styles = StyleSheet.create({
   },
   
   iconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  
-  statusBadge: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
-  },
-  
-  statusText: {
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  
-  image: {
-    width: '100%',
-    height: 120,
-    borderRadius: 8,
-    marginBottom: 12,
-    backgroundColor: '#f3f4f6',
-  },
-  
-  name: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#111827',
-    marginBottom: 4,
-  },
-  
-  type: {
-    fontSize: 13,
-    color: '#6b7280',
-    marginBottom: 8,
-  },
-  
-  description: {
-    fontSize: 13,
-    color: '#9ca3af',
-    marginBottom: 12,
-    lineHeight: 18,
-  },
-  
-  valueContainer: {
-    backgroundColor: '#f9fafb',
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 12,
-  },
-  
-  valueText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#374151',
-    textAlign: 'center',
-  },
-  
-  statsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-end',
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: '#f3f4f6',
-  },
-  
-  pointsContainer: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  
-  pointsValue: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#1a73e8',
-  },
-  
-  pointsLabel: {
-    fontSize: 14,
-    color: '#6b7280',
-    marginLeft: 4,
-  },
-  
-  redemptionCount: {
-    fontSize: 13,
-    color: '#9ca3af',
-  },
-  
-  infoRow: {
-    flexDirection: 'row',
-    marginTop: 10,
-    gap: 8,
-  },
-  
-  infoBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#f3f4f6',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 4,
-  },
-  
-  infoText: {
-    fontSize: 11,
-    color: '#6b7280',
-    marginLeft: 4,
-  },
-  
-  affordBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
-    marginTop: 12,
-  },
-  
-  canAfford: {
-    backgroundColor: '#dcfce7',
-  },
-  
-  cannotAfford: {
-    backgroundColor: '#fee2e2',
-  },
-  
-  affordText: {
-    fontSize: 12,
-    fontWeight: '500',
-    marginLeft: 6,
-  },
-  
-  // Admin Actions
-  actions: {
-    flexDirection: 'row',
-    marginTop: 16,
-    gap: 8,
-  },
-  
-  actionButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 8,
-    backgroundColor: '#eff6ff',
-  },
-  
-  actionButtonSecondary: {
-    backgroundColor: '#f3f4f6',
-  },
-  
-  actionTextPrimary: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#1a73e8',
-    marginLeft: 6,
-  },
-  
-  actionTextSecondary: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#6b7280',
-    marginLeft: 6,
-  },
-  
-  // Compact Card
-  cardCompact: {
-    backgroundColor: '#ffffff',
-    borderRadius: 10,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 2,
-    elevation: 1,
-    borderWidth: 1,
-    borderColor: '#f3f4f6',
-  },
-  
-  cardUnavailable: {
-    opacity: 0.5,
-  },
-  
-  iconCompact: {
     width: 44,
     height: 44,
     borderRadius: 10,
@@ -613,40 +345,156 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   
-  infoCompact: {
-    flex: 1,
-    marginLeft: 12,
+  // Status Badge
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    gap: 4,
   },
   
-  nameCompact: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#111827',
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
   },
   
-  typeCompact: {
-    fontSize: 12,
-    color: '#6b7280',
-    marginTop: 2,
-  },
-  
-  pointsCompact: {
-    alignItems: 'flex-end',
-  },
-  
-  pointsValueCompact: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#1a73e8',
-  },
-  
-  pointsInsufficient: {
-    color: '#9ca3af',
-  },
-  
-  pointsLabelCompact: {
+  statusText: {
     fontSize: 11,
-    color: '#9ca3af',
+    fontWeight: '600',
+  },
+  
+  // Content
+  name: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.gray900,
+    marginBottom: 4,
+    lineHeight: 20,
+  },
+  
+  value: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.blue,
+    marginBottom: 6,
+  },
+  
+  description: {
+    fontSize: 13,
+    color: COLORS.gray500,
+    marginBottom: 10,
+    lineHeight: 18,
+  },
+  
+  // Points Badge
+  pointsBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.blue,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 16,
+    alignSelf: 'flex-start',
+    gap: 4,
+    marginBottom: 8,
+  },
+  
+  pointsText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.white,
+  },
+  
+  // Type Badge
+  typeBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+    marginBottom: 12,
+  },
+  
+  typeBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  
+  // Admin Actions
+  adminActions: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  
+  editButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.blueLight,
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
+  },
+  
+  editButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.blue,
+  },
+  
+  toggleButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 8,
+    gap: 6,
+  },
+  
+  toggleButtonText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  
+  // Redeem Button
+  redeemButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.blue,
+    paddingVertical: 12,
+    borderRadius: 8,
+    gap: 6,
+    marginTop: 4,
+  },
+  
+  redeemButtonDisabled: {
+    backgroundColor: COLORS.gray200,
+  },
+  
+  redeemButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  
+  redeemButtonTextDisabled: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: COLORS.gray500,
+  },
+  
+  // Usage Count
+  usageCount: {
+    fontSize: 11,
+    color: COLORS.gray400,
+    textAlign: 'center',
+    marginTop: 8,
   },
 });
 
@@ -655,7 +503,3 @@ const styles = StyleSheet.create({
 // =============================================================================
 
 export default LoyaltyRewardCard;
-
-// Named exports
-export { LoyaltyRewardCard };
-export type { LoyaltyRewardCardProps };
