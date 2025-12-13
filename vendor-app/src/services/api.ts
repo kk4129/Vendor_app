@@ -189,10 +189,8 @@ export const orderAPI = {
   
   getRestaurantOrders: async (restaurantId: string) => {
     const response = await api.get(`/orders/restaurant/${restaurantId}`);
-    // Transform backend response to frontend format
-    if (response.data && Array.isArray(response.data)) {
-      response.data = transformOrders(response.data);
-    }
+    // Backend now returns properly formatted data with item statuses
+    // No transformation needed - this preserves item.status field
     return response;
   },
   
@@ -221,6 +219,32 @@ export const orderAPI = {
       response.data = transformOrder(response.data);
     }
     return response;
+  },
+
+  // ============================================
+  // NEW: Per-item status update endpoints
+  // ============================================
+  
+  /**
+   * Update status of a specific item in an order
+   * @param orderId - The order ID
+   * @param itemId - The item ID  
+   * @param status - New status: pending, accepted, preparing, ready, served, cancelled
+   */
+  updateItemStatus: async (orderId: string, itemId: string, status: string) => {
+    const response = await api.put(`/orders/${orderId}/items/${itemId}/status`, { status });
+    return response.data;
+  },
+
+  /**
+   * Bulk update all items in an order to the same status
+   * Useful for "Accept All" or "Reject All" on takeaway orders
+   * @param orderId - The order ID
+   * @param status - New status for all items
+   */
+  bulkUpdateItemsStatus: async (orderId: string, status: string) => {
+    const response = await api.put(`/orders/${orderId}/items/bulk-status`, { status });
+    return response.data;
   },
 };
 
@@ -379,7 +403,7 @@ export const tableAPI = {
   updateTablePosition: (tableId: string, data: { x: number; y: number }) =>
     api.put(`/table-management/tables/${tableId}/position`, data),
   
-  updateTableStatus: (tableId: string, data: { status: string }) =>
+  updateTableStatus: (tableId: string, data: { status: string; current_bill?: number; current_guests?: number | null }) =>
     api.put(`/table-management/tables/${tableId}/status`, data),
   
   getAvailableTables: (restaurantId: string, params?: { guest_count?: number }) =>

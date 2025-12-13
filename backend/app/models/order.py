@@ -172,7 +172,18 @@ class OrderItem(BaseModel):
     variant = Column(String(100), nullable=True, comment="Half, Full, etc.")
     customizations = Column(JSON, nullable=True, comment="Customizations and add-ons")
     
+    # ============================================
+    # NEW: Per-item status for kitchen workflow
+    # ============================================
+    status = Column(
+        String(20),
+        default="pending",
+        nullable=False,
+        index=True,
+        comment="pending, accepted, preparing, ready, served, cancelled"
+    )
+    
     order = relationship("Order", back_populates="items")
     
     def __repr__(self):
-        return f"<OrderItem(name={self.item_name}, qty={self.quantity})>"
+        return f"<OrderItem(name={self.item_name}, qty={self.quantity}, status={self.status})>"

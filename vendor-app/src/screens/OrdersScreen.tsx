@@ -2,13 +2,19 @@
  * Orders Screen
  * View and manage all orders
  * 
+ * FEATURES:
+ * - Accept/Reject only for TAKEAWAY/DELIVERY orders (not dine-in)
+ * - Per-item status controls (Accept, Reject, Preparing, Ready)
+ * - Expandable order cards to show item details
+ * - Dine-in orders show per-item controls only (no order-level accept/reject)
+ * 
  * RESPONSIVE DESIGN:
  * - Mobile: Single column, compact cards
  * - Tablet: 2-column grid layout
  * - Desktop: 3-column grid layout with larger cards
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -20,6 +26,9 @@ import {
   useWindowDimensions,
   Platform,
   ActivityIndicator,
+  Modal,
+  Animated,
+  Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -30,6 +39,7 @@ import { orderAPI, restaurantAPI, tableAPI } from '../services/api';
 import { Order } from '../types';
 
 type FilterType = 'all' | 'live' | 'today' | 'completed';
+type ItemStatus = 'pending' | 'accepted' | 'preparing' | 'ready' | 'served' | 'cancelled';
 
 interface FilterOption {
   key: FilterType;
@@ -43,6 +53,168 @@ const FILTER_OPTIONS: FilterOption[] = [
   { key: 'today', label: 'Today', icon: 'today' },
   { key: 'completed', label: 'Done', icon: 'checkmark-done' },
 ];
+
+const ITEM_STATUS_CONFIG: Record<ItemStatus, { color: string; bgColor: string; label: string; icon: keyof typeof Ionicons.glyphMap }> = {
+  pending: { color: '#F59E0B', bgColor: '#FEF3C7', label: 'Pending', icon: 'time' },
+  accepted: { color: '#3B82F6', bgColor: '#DBEAFE', label: 'Accepted', icon: 'checkmark' },
+  preparing: { color: '#8B5CF6', bgColor: '#EDE9FE', label: 'Preparing', icon: 'flame' },
+  ready: { color: '#10B981', bgColor: '#D1FAE5', label: 'Ready', icon: 'checkmark-done' },
+  served: { color: '#6B7280', bgColor: '#F3F4F6', label: 'Served', icon: 'restaurant' },
+  cancelled: { color: '#EF4444', bgColor: '#FEE2E2', label: 'Cancelled', icon: 'close-circle' },
+};
+
+// Helper to calculate order total excluding cancelled items
+const calculateOrderTotal = (order: Order): number => {
+  if (!order.items || order.items.length === 0) {
+    return order.total_amount || 0;
+  }
+  
+  // Calculate subtotal from non-cancelled items
+  const subtotal = order.items
+    .filter((item: any) => item.status !== 'cancelled')
+    .reduce((sum: number, item: any) => sum + (item.total_price || 0), 0);
+  
+  // Add 18% tax
+  return subtotal * 1.18;
+};
+
+// ============================================
+// TOAST COMPONENT
+// ============================================
+interface ToastMessage {
+  id: string;
+  message: string;
+  type: 'success' | 'error' | 'warning' | 'info';
+}
+
+const Toast = ({ message, type, onHide }: { message: string; type: string; onHide: () => void }) => {
+  const fadeAnim = useRef(new Animated.Value(0)).current;
+  const slideAnim = useRef(new Animated.Value(-100)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
+      Animated.timing(slideAnim, { toValue: 0, duration: 300, useNativeDriver: true }),
+    ]).start();
+
+    const timer = setTimeout(() => {
+      Animated.parallel([
+        Animated.timing(fadeAnim, { toValue: 0, duration: 300, useNativeDriver: true }),
+        Animated.timing(slideAnim, { toValue: -100, duration: 300, useNativeDriver: true }),
+      ]).start(() => onHide());
+    }, 3000);
+
+    return () => clearTimeout(timer);
+  }, []);
+
+  const getToastStyle = () => {
+    switch (type) {
+      case 'success': return { backgroundColor: '#10B981', icon: 'checkmark-circle' as const };
+      case 'error': return { backgroundColor: '#EF4444', icon: 'close-circle' as const };
+      case 'warning': return { backgroundColor: '#F59E0B', icon: 'warning' as const };
+      default: return { backgroundColor: '#3B82F6', icon: 'information-circle' as const };
+    }
+  };
+
+  const toastStyle = getToastStyle();
+
+  return (
+    <Animated.View
+      style={[
+        toastStyles.container,
+        { opacity: fadeAnim, transform: [{ translateY: slideAnim }], backgroundColor: toastStyle.backgroundColor },
+      ]}
+    >
+      <Ionicons name={toastStyle.icon} size={20} color="#fff" />
+      <Text style={toastStyles.message}>{message}</Text>
+      <TouchableOpacity onPress={onHide}>
+        <Ionicons name="close" size={18} color="#fff" />
+      </TouchableOpacity>
+    </Animated.View>
+  );
+};
+
+const toastStyles = StyleSheet.create({
+  container: {
+    position: 'absolute',
+    top: Platform.OS === 'web' ? 20 : 50,
+    left: 20,
+    right: 20,
+    padding: 16,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    zIndex: 9999,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.15,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  message: { flex: 1, color: '#fff', fontSize: 14, fontWeight: '600' },
+});
+
+// ============================================
+// CONFIRMATION MODAL COMPONENT
+// ============================================
+interface ConfirmModalState {
+  visible: boolean;
+  title: string;
+  message: string;
+  confirmText: string;
+  confirmColor: string;
+  onConfirm: () => void;
+  isLoading: boolean;
+}
+
+const ConfirmModal = ({
+  visible, title, message, confirmText, confirmColor, onConfirm, onCancel, isLoading,
+}: ConfirmModalState & { onCancel: () => void }) => {
+  const { width: screenWidth } = useWindowDimensions();
+  const isMobile = screenWidth < 768;
+  const modalWidth = isMobile ? screenWidth - 40 : Math.min(400, screenWidth - 40);
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
+      <Pressable style={confirmModalStyles.overlay} onPress={onCancel}>
+        <Pressable style={[confirmModalStyles.container, { width: modalWidth }]} onPress={(e) => e.stopPropagation()}>
+          <View style={confirmModalStyles.iconContainer}>
+            <Ionicons name="alert-circle" size={48} color={confirmColor} />
+          </View>
+          <Text style={confirmModalStyles.title}>{title}</Text>
+          <Text style={confirmModalStyles.message}>{message}</Text>
+          <View style={confirmModalStyles.buttonContainer}>
+            <TouchableOpacity style={[confirmModalStyles.button, confirmModalStyles.cancelButton]} onPress={onCancel} disabled={isLoading}>
+              <Text style={confirmModalStyles.cancelButtonText}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[confirmModalStyles.button, confirmModalStyles.confirmButton, { backgroundColor: confirmColor }]}
+              onPress={onConfirm}
+              disabled={isLoading}
+            >
+              {isLoading ? <ActivityIndicator size="small" color="#fff" /> : <Text style={confirmModalStyles.confirmButtonText}>{confirmText}</Text>}
+            </TouchableOpacity>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+};
+
+const confirmModalStyles = StyleSheet.create({
+  overlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.5)', justifyContent: 'center', alignItems: 'center' },
+  container: { backgroundColor: '#fff', borderRadius: 16, padding: 24, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.25, shadowRadius: 20, elevation: 10 },
+  iconContainer: { marginBottom: 16 },
+  title: { fontSize: 20, fontWeight: '700', color: '#1F2937', marginBottom: 8, textAlign: 'center' },
+  message: { fontSize: 14, color: '#6B7280', textAlign: 'center', marginBottom: 24, lineHeight: 20 },
+  buttonContainer: { flexDirection: 'row', gap: 12, width: '100%' },
+  button: { flex: 1, paddingVertical: 14, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  cancelButton: { backgroundColor: '#F3F4F6' },
+  cancelButtonText: { fontSize: 15, fontWeight: '600', color: '#4B5563' },
+  confirmButton: { backgroundColor: '#EF4444' },
+  confirmButtonText: { fontSize: 15, fontWeight: '600', color: '#fff' },
+});
 
 export default function OrdersScreen({ navigation }: any) {
   const { width: screenWidth } = useWindowDimensions();
@@ -61,6 +233,41 @@ export default function OrdersScreen({ navigation }: any) {
   const [loading, setLoading] = useState(true);
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
+  const [expandedOrders, setExpandedOrders] = useState<Set<string>>(new Set());
+  
+  // Toast state
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  
+  // Confirmation modal state
+  const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({
+    visible: false,
+    title: '',
+    message: '',
+    confirmText: 'Confirm',
+    confirmColor: '#EF4444',
+    onConfirm: () => {},
+    isLoading: false,
+  });
+
+  // Toast functions
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'warning' | 'info') => {
+    const id = Date.now().toString();
+    setToasts(prev => [...prev, { id, message, type }]);
+  }, []);
+
+  const hideToast = useCallback((id: string) => {
+    setToasts(prev => prev.filter(t => t.id !== id));
+  }, []);
+
+  // Modal functions
+  const showConfirmModal = useCallback((title: string, message: string, onConfirm: () => void, confirmText = 'Confirm', confirmColor = '#EF4444') => {
+    setConfirmModal({ visible: true, title, message, confirmText, confirmColor, onConfirm, isLoading: false });
+  }, []);
+
+  const hideConfirmModal = useCallback(() => {
+    setConfirmModal(prev => ({ ...prev, visible: false, isLoading: false }));
+  }, []);
 
   // Memoized styles
   const styles = useMemo(
@@ -71,10 +278,10 @@ export default function OrdersScreen({ navigation }: any) {
   useFocusEffect(
     useCallback(() => {
       loadOrders();
-    }, [filter])
+    }, [])
   );
 
-  const loadOrders = async () => {
+  const loadOrders = useCallback(async () => {
     try {
       if (!refreshing) setLoading(true);
       
@@ -84,6 +291,32 @@ export default function OrdersScreen({ navigation }: any) {
         setRestaurantId(rest.id);
         const ordersRes = await orderAPI.getRestaurantOrders(rest.id);
         let allOrders = ordersRes.data || [];
+        
+        // Log first order's items to verify status is coming from backend
+        if (allOrders.length > 0 && allOrders[0].items?.length > 0) {
+          console.log('Sample item from backend:', {
+            item_name: allOrders[0].items[0].item_name,
+            status: allOrders[0].items[0].status,
+            id: allOrders[0].items[0].id,
+          });
+        }
+        
+        // Process orders and ensure item IDs and statuses are correct
+        allOrders = allOrders.map((order: Order) => ({
+          ...order,
+          items: (order.items || []).map((item: any, idx: number) => {
+            // Ensure item ID is a string and exists
+            const itemId = item.id ? String(item.id) : `${order.id}-item-${idx}`;
+            // Use status from backend, default to pending only if not present
+            const itemStatus = item.status || 'pending';
+            
+            return {
+              ...item,
+              id: itemId,
+              status: itemStatus,
+            };
+          }),
+        }));
         
         // Sort by created_at (newest first)
         allOrders.sort((a: Order, b: Order) => 
@@ -106,21 +339,39 @@ export default function OrdersScreen({ navigation }: any) {
           );
         }
         
+        console.log('Loaded orders:', allOrders.length);
         setOrders(allOrders);
       }
     } catch (error) {
       console.error('Orders load error:', error);
-      Alert.alert('Error', 'Failed to load orders');
+      showToast('Failed to load orders', 'error');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [filter, refreshing, showToast]);
+
+  // Reload when filter changes
+  useEffect(() => {
+    loadOrders();
+  }, [filter]);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     loadOrders();
-  }, [filter]);
+  }, [loadOrders]);
+
+  const toggleOrderExpanded = useCallback((orderId: string) => {
+    setExpandedOrders(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(orderId)) {
+        newSet.delete(orderId);
+      } else {
+        newSet.add(orderId);
+      }
+      return newSet;
+    });
+  }, []);
 
   const getStatusColor = useCallback((status: string) => {
     switch (status) {
@@ -173,6 +424,72 @@ export default function OrdersScreen({ navigation }: any) {
     }
   }, []);
 
+  // Update individual item status
+  const updateItemStatus = useCallback(async (orderId: string, itemId: string, newStatus: ItemStatus) => {
+    console.log('Updating item status:', { orderId, itemId, newStatus });
+    
+    try {
+      setUpdatingItemId(itemId);
+      
+      // If cancelling, show confirmation first
+      if (newStatus === 'cancelled') {
+        return new Promise<void>((resolve) => {
+          showConfirmModal(
+            'Cancel Item',
+            'Are you sure you want to cancel this item? This action cannot be undone.',
+            async () => {
+              setConfirmModal(prev => ({ ...prev, isLoading: true }));
+              try {
+                console.log('Calling API to cancel item:', { orderId, itemId });
+                const response = await orderAPI.updateItemStatus(orderId, itemId, newStatus);
+                console.log('Cancel item response:', response);
+                if (response.success) {
+                  hideConfirmModal();
+                  await loadOrders();
+                  showToast('Item cancelled', 'success');
+                }
+              } catch (error: any) {
+                console.error('Cancel item error:', error);
+                console.error('Error response:', error.response?.data);
+                hideConfirmModal();
+                showToast(error.response?.data?.detail || 'Failed to cancel item', 'error');
+                await loadOrders();
+              } finally {
+                setUpdatingItemId(null);
+                resolve();
+              }
+            },
+            'Cancel Item',
+            '#EF4444'
+          );
+          // If user cancels the modal, reset updating state
+          setUpdatingItemId(null);
+        });
+      }
+      
+      // For non-cancel status updates, proceed directly
+      console.log('Calling API to update item status:', { orderId, itemId, newStatus });
+      const response = await orderAPI.updateItemStatus(orderId, itemId, newStatus);
+      console.log('Update item response:', response);
+      
+      if (response.success) {
+        // Reload orders from backend to ensure we have the correct state
+        await loadOrders();
+        showToast(`Item marked as ${newStatus}`, 'success');
+      }
+      
+    } catch (error: any) {
+      console.error('Update item status error:', error);
+      console.error('Error response:', error.response?.data);
+      showToast(error.response?.data?.detail || 'Failed to update item status', 'error');
+      // Reload to get correct state from backend
+      await loadOrders();
+    } finally {
+      setUpdatingItemId(null);
+    }
+  }, [showToast, loadOrders, showConfirmModal, hideConfirmModal]);
+
+  // Update entire order status
   const updateOrderStatus = async (orderId: string, newStatus: string, order?: Order) => {
     try {
       setUpdatingOrderId(orderId);
@@ -223,6 +540,53 @@ export default function OrdersScreen({ navigation }: any) {
     }
   };
 
+  // Accept all items in order (for takeaway)
+  const acceptAllItems = useCallback(async (orderId: string) => {
+    try {
+      setUpdatingOrderId(orderId);
+      
+      // Call backend bulk update API
+      const response = await orderAPI.bulkUpdateItemsStatus(orderId, 'accepted');
+      
+      // Reload orders from backend to ensure we have the correct state
+      await loadOrders();
+      showToast('Order accepted successfully!', 'success');
+    } catch (error: any) {
+      console.error('Accept all items error:', error);
+      showToast(error.response?.data?.detail || 'Failed to accept order', 'error');
+      // Reload to get correct state
+      await loadOrders();
+    } finally {
+      setUpdatingOrderId(null);
+    }
+  }, [showToast, loadOrders]);
+
+  // Reject all items in order (for takeaway)
+  const rejectAllItems = useCallback((orderId: string, order: Order) => {
+    showConfirmModal(
+      'Reject Order',
+      `Are you sure you want to reject order #${order.order_number}? This action cannot be undone.`,
+      async () => {
+        setConfirmModal(prev => ({ ...prev, isLoading: true }));
+        try {
+          await orderAPI.bulkUpdateItemsStatus(orderId, 'cancelled');
+          hideConfirmModal();
+          // Reload orders from backend to ensure we have the correct state
+          await loadOrders();
+          showToast('Order rejected successfully', 'success');
+        } catch (error: any) {
+          console.error('Reject order error:', error);
+          hideConfirmModal();
+          showToast(error.response?.data?.detail || 'Failed to reject order', 'error');
+          // Reload to get correct state
+          await loadOrders();
+        }
+      },
+      'Reject Order',
+      '#EF4444'
+    );
+  }, [showConfirmModal, hideConfirmModal, showToast, loadOrders]);
+
   const formatTime = useCallback((dateString: string) => {
     const date = new Date(dateString);
     return date.toLocaleTimeString('en-IN', {
@@ -249,41 +613,169 @@ export default function OrdersScreen({ navigation }: any) {
     }
   }, []);
 
-  const getNextStatusAction = useCallback((status: string): { label: string; nextStatus: string; color: string } | null => {
-    switch (status) {
-      case 'pending':
-        return { label: 'Accept', nextStatus: 'accepted', color: '#3B82F6' };
-      case 'accepted':
-        return { label: 'Start Preparing', nextStatus: 'preparing', color: '#8B5CF6' };
-      case 'preparing':
-        return { label: 'Mark Ready', nextStatus: 'ready', color: '#10B981' };
-      case 'ready':
-        return { label: 'Complete', nextStatus: 'completed', color: '#10B981' };
-      default:
-        return null;
-    }
-  }, []);
+  // Render single item row with status controls
+  const renderItemRow = (item: any, orderId: string, orderType: string) => {
+    const status = (item.status || 'pending') as ItemStatus;
+    const statusConfig = ITEM_STATUS_CONFIG[status];
+    const isUpdating = updatingItemId === item.id;
+    const isDineIn = orderType === 'dine_in';
+    const isCancelled = status === 'cancelled';
+
+    return (
+      <View key={item.id} style={[styles.itemRow, isCancelled && styles.itemRowCancelled]}>
+        {/* Item Info */}
+        <View style={styles.itemInfo}>
+          <View style={styles.itemNameRow}>
+            <Text style={[styles.itemQuantity, isCancelled && styles.itemTextCancelled]}>{item.quantity}x</Text>
+            <Text style={[styles.itemName, isCancelled && styles.itemTextCancelled]} numberOfLines={1}>{item.item_name}</Text>
+          </View>
+          <Text style={[styles.itemPrice, isCancelled && styles.itemTextCancelled]}>
+            {isCancelled ? '—' : `₹${(item.total_price || (item.unit_price || 0) * (item.quantity || 1)).toFixed(0)}`}
+          </Text>
+        </View>
+
+        {/* Item Status Badge */}
+        <View style={[styles.itemStatusBadge, { backgroundColor: statusConfig.bgColor }]}>
+          <Ionicons name={statusConfig.icon} size={12} color={statusConfig.color} />
+          <Text style={[styles.itemStatusText, { color: statusConfig.color }]}>{statusConfig.label}</Text>
+        </View>
+
+        {/* Item Action Buttons */}
+        {status !== 'cancelled' && status !== 'served' && (
+          <View style={styles.itemActions}>
+            {/* For pending items - Accept/Reject */}
+            {status === 'pending' && (
+              <>
+                <TouchableOpacity
+                  style={[styles.itemActionBtn, styles.itemRejectBtn]}
+                  onPress={() => updateItemStatus(orderId, item.id, 'cancelled')}
+                  disabled={isUpdating}
+                >
+                  <Ionicons name="close" size={14} color="#EF4444" />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.itemActionBtn, styles.itemAcceptBtn]}
+                  onPress={() => updateItemStatus(orderId, item.id, 'accepted')}
+                  disabled={isUpdating}
+                >
+                  {isUpdating ? (
+                    <ActivityIndicator size="small" color="#fff" />
+                  ) : (
+                    <Ionicons name="checkmark" size={14} color="#fff" />
+                  )}
+                </TouchableOpacity>
+              </>
+            )}
+
+            {/* For accepted items - Start Preparing */}
+            {status === 'accepted' && (
+              <TouchableOpacity
+                style={[styles.itemActionBtn, styles.itemPreparingBtn]}
+                onPress={() => updateItemStatus(orderId, item.id, 'preparing')}
+                disabled={isUpdating}
+              >
+                {isUpdating ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="flame" size={14} color="#fff" />
+                )}
+              </TouchableOpacity>
+            )}
+
+            {/* For preparing items - Mark Ready */}
+            {status === 'preparing' && (
+              <TouchableOpacity
+                style={[styles.itemActionBtn, styles.itemReadyBtn]}
+                onPress={() => updateItemStatus(orderId, item.id, 'ready')}
+                disabled={isUpdating}
+              >
+                {isUpdating ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="checkmark-done" size={14} color="#fff" />
+                )}
+              </TouchableOpacity>
+            )}
+
+            {/* For ready items - Mark Served (dine-in only) */}
+            {status === 'ready' && isDineIn && (
+              <TouchableOpacity
+                style={[styles.itemActionBtn, styles.itemServedBtn]}
+                onPress={() => updateItemStatus(orderId, item.id, 'served')}
+                disabled={isUpdating}
+              >
+                {isUpdating ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Ionicons name="restaurant" size={14} color="#fff" />
+                )}
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* Cancelled indicator */}
+        {status === 'cancelled' && (
+          <View style={styles.itemCancelledBadge}>
+            <Ionicons name="close-circle" size={14} color="#EF4444" />
+          </View>
+        )}
+      </View>
+    );
+  };
 
   // Render individual order card
   const renderOrderCard = useCallback((order: Order, index: number) => {
     const statusColor = getStatusColor(order.status);
-    const nextAction = getNextStatusAction(order.status);
     const isUpdating = updatingOrderId === order.id;
+    const isExpanded = expandedOrders.has(order.id);
+    
+    // Determine order type
+    const isTakeaway = order.order_type === 'takeaway' || order.order_type === 'delivery';
+    const isDineIn = order.order_type === 'dine_in';
+    
+    // Calculate item counts by status
+    const itemCounts = {
+      pending: 0,
+      accepted: 0,
+      preparing: 0,
+      ready: 0,
+      served: 0,
+      cancelled: 0,
+    };
+    order.items?.forEach((item: any) => {
+      const status = item.status || 'pending';
+      if (itemCounts[status as keyof typeof itemCounts] !== undefined) {
+        itemCounts[status as keyof typeof itemCounts]++;
+      }
+    });
+
+    const totalItems = order.items?.length || 0;
+    const activeItems = totalItems - itemCounts.cancelled;
 
     return (
-      <TouchableOpacity
+      <View
         key={order.id}
         style={[
           styles.orderCard,
           order.status === 'pending' && styles.orderCardPending,
         ]}
-        onPress={() => navigation.navigate('OrderDetail', { orderId: order.id })}
-        activeOpacity={0.7}
       >
-        {/* Card Header */}
-        <View style={styles.cardHeader}>
+        {/* Card Header - Clickable to expand */}
+        <TouchableOpacity 
+          style={styles.cardHeader}
+          onPress={() => toggleOrderExpanded(order.id)}
+          activeOpacity={0.7}
+        >
           <View style={styles.orderNumberContainer}>
-            <Text style={styles.orderNumber}>#{order.order_number}</Text>
+            <View style={styles.orderNumberRow}>
+              <Text style={styles.orderNumber}>#{order.order_number}</Text>
+              <Ionicons 
+                name={isExpanded ? 'chevron-up' : 'chevron-down'} 
+                size={18} 
+                color={colors.blackLight} 
+              />
+            </View>
             <View style={styles.orderMeta}>
               <Text style={styles.orderTime}>{formatTime(order.created_at)}</Text>
               <Text style={styles.orderDate}>{formatDate(order.created_at)}</Text>
@@ -299,28 +791,29 @@ export default function OrdersScreen({ navigation }: any) {
               {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
             </Text>
           </View>
-        </View>
+        </TouchableOpacity>
 
         {/* Order Type & Table */}
         <View style={styles.orderTypeRow}>
           <View style={styles.orderTypeContainer}>
-            <View style={styles.orderTypeBadge}>
+            <View style={[styles.orderTypeBadge, isDineIn && styles.dineInBadge]}>
               <Ionicons
                 name={getOrderTypeIcon(order.order_type)}
                 size={16}
-                color={colors.blue}
+                color={isDineIn ? '#059669' : colors.blue}
               />
-              <Text style={styles.orderTypeText}>
+              <Text style={[styles.orderTypeText, isDineIn && styles.dineInText]}>
                 {order.order_type.replace('_', ' ')}
               </Text>
             </View>
             {order.table_number && (
               <View style={styles.tableBadge}>
+                <Ionicons name="grid" size={12} color={colors.black} />
                 <Text style={styles.tableText}>Table {order.table_number}</Text>
               </View>
             )}
           </View>
-          <Text style={styles.orderAmount}>₹{order.total_amount.toFixed(2)}</Text>
+          <Text style={styles.orderAmount}>₹{calculateOrderTotal(order).toFixed(2)}</Text>
         </View>
 
         {/* Customer Info */}
@@ -334,15 +827,70 @@ export default function OrdersScreen({ navigation }: any) {
           </View>
         )}
 
-        {/* Items Summary */}
-        <View style={styles.itemsSummary}>
-          <Text style={styles.itemsCount}>
-            {order.items?.length || 0} item{(order.items?.length || 0) !== 1 ? 's' : ''}
-          </Text>
-          <Text style={styles.itemsList} numberOfLines={1}>
-            {order.items?.map(item => item.item_name).join(', ') || 'No items'}
-          </Text>
-        </View>
+        {/* Items Summary (collapsed view) */}
+        {!isExpanded && (
+          <TouchableOpacity 
+            style={styles.itemsSummary}
+            onPress={() => toggleOrderExpanded(order.id)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.itemsSummaryHeader}>
+              <Text style={styles.itemsCount}>
+                {activeItems} item{activeItems !== 1 ? 's' : ''} 
+                <Text style={styles.tapToExpand}> (tap to expand)</Text>
+              </Text>
+              <View style={styles.itemStatusSummary}>
+                {itemCounts.pending > 0 && (
+                  <View style={[styles.statusDot, { backgroundColor: '#F59E0B' }]}>
+                    <Text style={styles.statusDotText}>{itemCounts.pending}</Text>
+                  </View>
+                )}
+                {itemCounts.accepted > 0 && (
+                  <View style={[styles.statusDot, { backgroundColor: '#3B82F6' }]}>
+                    <Text style={styles.statusDotText}>{itemCounts.accepted}</Text>
+                  </View>
+                )}
+                {itemCounts.preparing > 0 && (
+                  <View style={[styles.statusDot, { backgroundColor: '#8B5CF6' }]}>
+                    <Text style={styles.statusDotText}>{itemCounts.preparing}</Text>
+                  </View>
+                )}
+                {itemCounts.ready > 0 && (
+                  <View style={[styles.statusDot, { backgroundColor: '#10B981' }]}>
+                    <Text style={styles.statusDotText}>{itemCounts.ready}</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+            <Text style={styles.itemsList} numberOfLines={2}>
+              {order.items?.map((item: any) => `${item.quantity}x ${item.item_name}`).join(', ') || 'No items'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Expanded Items List with Per-Item Controls */}
+        {isExpanded && (
+          <View style={styles.expandedItemsContainer}>
+            <View style={styles.expandedItemsHeader}>
+              <Text style={styles.expandedItemsTitle}>Order Items</Text>
+              <View style={styles.itemStatusLegend}>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#F59E0B' }]} />
+                  <Text style={styles.legendText}>Pending</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#8B5CF6' }]} />
+                  <Text style={styles.legendText}>Preparing</Text>
+                </View>
+                <View style={styles.legendItem}>
+                  <View style={[styles.legendDot, { backgroundColor: '#10B981' }]} />
+                  <Text style={styles.legendText}>Ready</Text>
+                </View>
+              </View>
+            </View>
+            {order.items?.map((item: any) => renderItemRow(item, order.id, order.order_type))}
+          </View>
+        )}
 
         {/* Payment Status */}
         <View style={styles.paymentRow}>
@@ -369,73 +917,43 @@ export default function OrdersScreen({ navigation }: any) {
           )}
         </View>
 
-        {/* Action Buttons */}
-        {order.status !== 'completed' && order.status !== 'cancelled' && (
+        {/* TAKEAWAY/DELIVERY ONLY: Order-level Accept/Reject buttons */}
+        {isTakeaway && order.status === 'pending' && (
           <View style={styles.actionContainer}>
-            {order.status === 'pending' && (
-              <View style={styles.pendingActions}>
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.rejectButton]}
-                  onPress={() => {
-                    Alert.alert(
-                      'Reject Order',
-                      'Are you sure you want to reject this order?',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        { 
-                          text: 'Reject', 
-                          style: 'destructive',
-                          onPress: () => updateOrderStatus(order.id, 'cancelled', order)
-                        },
-                      ]
-                    );
-                  }}
-                  disabled={isUpdating}
-                >
-                  <Ionicons name="close" size={18} color="#EF4444" />
-                  <Text style={styles.rejectButtonText}>Reject</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.actionButton, styles.acceptButton]}
-                  onPress={() => updateOrderStatus(order.id, 'accepted', order)}
-                  disabled={isUpdating}
-                >
-                  {isUpdating ? (
-                    <ActivityIndicator size="small" color={colors.white} />
-                  ) : (
-                    <>
-                      <Ionicons name="checkmark" size={18} color={colors.white} />
-                      <Text style={styles.acceptButtonText}>Accept</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-              </View>
-            )}
-            
-            {nextAction && order.status !== 'pending' && (
+            <View style={styles.pendingActions}>
               <TouchableOpacity
-                style={[styles.actionButton, styles.nextActionButton, { backgroundColor: nextAction.color }]}
-                onPress={() => updateOrderStatus(order.id, nextAction.nextStatus, order)}
+                style={[styles.actionButton, styles.rejectButton]}
+                onPress={() => rejectAllItems(order.id, order)}
+                disabled={isUpdating}
+              >
+                <Ionicons name="close" size={18} color="#EF4444" />
+                <Text style={styles.rejectButtonText}>Reject Order</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionButton, styles.acceptButton]}
+                onPress={() => acceptAllItems(order.id)}
                 disabled={isUpdating}
               >
                 {isUpdating ? (
                   <ActivityIndicator size="small" color={colors.white} />
                 ) : (
                   <>
-                    <Ionicons 
-                      name={
-                        nextAction.nextStatus === 'preparing' ? 'flame' :
-                        nextAction.nextStatus === 'ready' ? 'checkmark-done' : 
-                        'checkbox'
-                      } 
-                      size={18} 
-                      color={colors.white} 
-                    />
-                    <Text style={styles.nextActionButtonText}>{nextAction.label}</Text>
+                    <Ionicons name="checkmark" size={18} color={colors.white} />
+                    <Text style={styles.acceptButtonText}>Accept Order</Text>
                   </>
                 )}
               </TouchableOpacity>
-            )}
+            </View>
+          </View>
+        )}
+
+        {/* Ready for Payment Indicator */}
+        {order.status === 'ready' && (
+          <View style={styles.readyBanner}>
+            <Ionicons name="checkmark-done-circle" size={16} color="#10B981" />
+            <Text style={styles.readyText}>
+              {isDineIn ? 'Ready to Serve - Proceed to Payment' : 'Ready for Pickup'}
+            </Text>
           </View>
         )}
 
@@ -446,9 +964,18 @@ export default function OrdersScreen({ navigation }: any) {
             <Text style={styles.cancelledText}>Order Cancelled</Text>
           </View>
         )}
-      </TouchableOpacity>
+
+        {/* View Details Button */}
+        <TouchableOpacity
+          style={styles.viewDetailsBtn}
+          onPress={() => navigation.navigate('OrderDetail', { orderId: order.id })}
+        >
+          <Text style={styles.viewDetailsText}>View Full Details</Text>
+          <Ionicons name="arrow-forward" size={14} color={colors.blue} />
+        </TouchableOpacity>
+      </View>
     );
-  }, [styles, updatingOrderId, navigation, formatTime, formatDate, getStatusColor, getStatusIcon, getOrderTypeIcon, getNextStatusAction, updateOrderStatus]);
+  }, [styles, updatingOrderId, updatingItemId, expandedOrders, navigation, formatTime, formatDate, getStatusColor, getStatusIcon, getOrderTypeIcon, acceptAllItems, rejectAllItems, updateItemStatus, toggleOrderExpanded]);
 
   // Group orders into rows for grid layout
   const orderRows = useMemo(() => {
@@ -483,6 +1010,28 @@ export default function OrdersScreen({ navigation }: any) {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+      {/* Toast Messages */}
+      {toasts.map(toast => (
+        <Toast
+          key={toast.id}
+          message={toast.message}
+          type={toast.type}
+          onHide={() => hideToast(toast.id)}
+        />
+      ))}
+
+      {/* Confirmation Modal */}
+      <ConfirmModal
+        visible={confirmModal.visible}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        confirmText={confirmModal.confirmText}
+        confirmColor={confirmModal.confirmColor}
+        onConfirm={confirmModal.onConfirm}
+        onCancel={hideConfirmModal}
+        isLoading={confirmModal.isLoading}
+      />
+
       {/* Header */}
       <View style={styles.header}>
         <Text style={styles.headerTitle}>Orders</Text>
@@ -727,7 +1276,7 @@ const createStyles = (
     },
     scrollContent: {
       padding: isMobile ? spacing.md : spacing.lg,
-      paddingBottom: spacing.xxl,
+      paddingBottom: spacing.xxl + 60,
     },
 
     // Results count
@@ -773,6 +1322,11 @@ const createStyles = (
     },
     orderNumberContainer: {
       flex: 1,
+    },
+    orderNumberRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: spacing.xs,
     },
     orderNumber: {
       fontSize: isMobile ? 18 : 20,
@@ -828,17 +1382,26 @@ const createStyles = (
       borderRadius: borderRadius.sm,
       gap: 4,
     },
+    dineInBadge: {
+      backgroundColor: '#D1FAE5',
+    },
     orderTypeText: {
       fontSize: 12,
       fontWeight: '600',
       color: colors.blue,
       textTransform: 'capitalize',
     },
+    dineInText: {
+      color: '#059669',
+    },
     tableBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
       backgroundColor: '#f0f0f0',
       paddingHorizontal: spacing.sm,
       paddingVertical: 4,
       borderRadius: borderRadius.sm,
+      gap: 4,
     },
     tableText: {
       fontSize: 12,
@@ -868,22 +1431,173 @@ const createStyles = (
       color: colors.blackLight,
     },
 
-    // Items Summary
+    // Items Summary (collapsed)
     itemsSummary: {
       backgroundColor: '#f8f9fa',
       borderRadius: borderRadius.sm,
       padding: spacing.sm,
       marginBottom: spacing.sm,
     },
+    itemsSummaryHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 4,
+    },
     itemsCount: {
       fontSize: 12,
       fontWeight: '600',
       color: colors.black,
-      marginBottom: 2,
+    },
+    tapToExpand: {
+      fontSize: 11,
+      fontWeight: '400',
+      color: colors.blue,
+    },
+    itemStatusSummary: {
+      flexDirection: 'row',
+      gap: 4,
+    },
+    statusDot: {
+      minWidth: 18,
+      height: 18,
+      borderRadius: 9,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    statusDotText: {
+      fontSize: 10,
+      fontWeight: '700',
+      color: '#fff',
     },
     itemsList: {
       fontSize: 13,
       color: colors.blackLight,
+    },
+
+    // Expanded Items
+    expandedItemsContainer: {
+      backgroundColor: '#f8f9fa',
+      borderRadius: borderRadius.md,
+      padding: spacing.sm,
+      marginBottom: spacing.sm,
+    },
+    expandedItemsHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: spacing.sm,
+      paddingBottom: spacing.xs,
+      borderBottomWidth: 1,
+      borderBottomColor: '#e0e0e0',
+    },
+    expandedItemsTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.black,
+    },
+    itemStatusLegend: {
+      flexDirection: 'row',
+      gap: spacing.sm,
+    },
+    legendItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 3,
+    },
+    legendDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+    },
+    legendText: {
+      fontSize: 9,
+      color: colors.blackLight,
+    },
+
+    // Item Row
+    itemRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: spacing.sm,
+      borderBottomWidth: 1,
+      borderBottomColor: '#e8e8e8',
+      gap: spacing.sm,
+    },
+    itemRowCancelled: {
+      opacity: 0.6,
+      backgroundColor: '#fafafa',
+    },
+    itemInfo: {
+      flex: 1,
+    },
+    itemNameRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    itemQuantity: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: colors.blue,
+    },
+    itemName: {
+      fontSize: 13,
+      fontWeight: '500',
+      color: colors.black,
+      flex: 1,
+    },
+    itemPrice: {
+      fontSize: 12,
+      color: colors.blackLight,
+      marginTop: 2,
+    },
+    itemTextCancelled: {
+      textDecorationLine: 'line-through',
+      color: '#9E9E9E',
+    },
+    itemStatusBadge: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 6,
+      paddingVertical: 2,
+      borderRadius: 4,
+      gap: 3,
+    },
+    itemStatusText: {
+      fontSize: 10,
+      fontWeight: '600',
+    },
+    itemActions: {
+      flexDirection: 'row',
+      gap: 6,
+    },
+    itemActionBtn: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    itemRejectBtn: {
+      backgroundColor: '#FEE2E2',
+      borderWidth: 1,
+      borderColor: '#FECACA',
+    },
+    itemAcceptBtn: {
+      backgroundColor: '#3B82F6',
+    },
+    itemPreparingBtn: {
+      backgroundColor: '#8B5CF6',
+    },
+    itemReadyBtn: {
+      backgroundColor: '#10B981',
+    },
+    itemServedBtn: {
+      backgroundColor: '#6B7280',
+    },
+    itemCancelledBadge: {
+      padding: 4,
     },
 
     // Payment Row
@@ -964,6 +1678,23 @@ const createStyles = (
       color: colors.white,
     },
 
+    // Ready Banner
+    readyBanner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: '#D1FAE5',
+      paddingVertical: spacing.sm,
+      borderRadius: borderRadius.sm,
+      marginTop: spacing.sm,
+      gap: spacing.xs,
+    },
+    readyText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: '#10B981',
+    },
+
     // Cancelled Banner
     cancelledBanner: {
       flexDirection: 'row',
@@ -979,6 +1710,23 @@ const createStyles = (
       fontSize: 13,
       fontWeight: '600',
       color: '#EF4444',
+    },
+
+    // View Details Button
+    viewDetailsBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: spacing.sm,
+      marginTop: spacing.sm,
+      borderTopWidth: 1,
+      borderTopColor: '#f0f0f0',
+      gap: spacing.xs,
+    },
+    viewDetailsText: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.blue,
     },
 
     // Empty State

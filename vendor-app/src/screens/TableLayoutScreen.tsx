@@ -8,19 +8,13 @@
  * - Tablet: 4-5 columns, medium cards
  * - Desktop: 5-6 columns, larger cards with more info
  * 
- * FIXES:
- * 1. Fixed "toFixed is not a function" error - current_bill might be string from backend
- * 2. Fixed navigation to TableOrder screen
- * 3. Added proper error handling for session start
- * 4. Dynamic column calculation based on screen width
- * 5. Flexible card sizes
- * 6. Better touch targets
- * 7. Scrollable floor tabs
- * 8. Bottom sheet modal on mobile
- * 9. Status legend for quick reference
+ * FEATURES:
+ * - Toast notifications for all actions
+ * - Seat capacity validation with warning toast
+ * - Real-time capacity checking as user types
  */
 
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -33,6 +27,7 @@ import {
   TextInput,
   useWindowDimensions,
   ActivityIndicator,
+  Animated,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -47,6 +42,14 @@ interface StatusConfig {
   bgColor: string;
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
+}
+
+type ToastType = 'success' | 'error' | 'warning' | 'info';
+
+interface ToastMessage {
+  id: number;
+  message: string;
+  type: ToastType;
 }
 
 const STATUS_CONFIG: Record<string, StatusConfig> = {
@@ -141,12 +144,47 @@ export default function TableLayoutScreen({ navigation }: any) {
   const [guestCount, setGuestCount] = useState<string>('2');
   const [showLegend, setShowLegend] = useState(false);
   const [startingSession, setStartingSession] = useState(false);
+  
+  // Toast state
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastIdRef = useRef(0);
+  
+  // Capacity warning state
+  const [showCapacityWarning, setShowCapacityWarning] = useState(false);
 
   // Memoized styles
   const styles = useMemo(
     () => createStyles(screenWidth, isMobile, isTablet, isSmallMobile, gridConfig, insets),
     [screenWidth, isMobile, isTablet, isSmallMobile, gridConfig, insets]
   );
+
+  // Toast functions
+  const showToast = useCallback((message: string, type: ToastType = 'success') => {
+    const id = ++toastIdRef.current;
+    setToasts(prev => [...prev, { id, message, type }]);
+    
+    // Auto remove after 3.5 seconds
+    setTimeout(() => {
+      setToasts(prev => prev.filter(t => t.id !== id));
+    }, 3500);
+  }, []);
+
+  const removeToast = useCallback((id: number) => {
+    setToasts(prev => prev.filter(t => t.id !== id));
+  }, []);
+
+  const getToastStyle = useCallback((type: ToastType) => {
+    switch (type) {
+      case 'success':
+        return { backgroundColor: '#10B981', icon: 'checkmark-circle' as const };
+      case 'error':
+        return { backgroundColor: '#EF4444', icon: 'close-circle' as const };
+      case 'warning':
+        return { backgroundColor: '#F59E0B', icon: 'warning' as const };
+      case 'info':
+        return { backgroundColor: '#3B82F6', icon: 'information-circle' as const };
+    }
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -165,7 +203,7 @@ export default function TableLayoutScreen({ navigation }: any) {
       }
     } catch (error) {
       console.error('Load error:', error);
-      Alert.alert('Error', 'Failed to load tables');
+      showToast('Failed to load tables', 'error');
     } finally {
       setLoading(false);
     }
@@ -191,6 +229,7 @@ export default function TableLayoutScreen({ navigation }: any) {
       }
     } catch (error) {
       console.error('Tables load error:', error);
+      showToast('Failed to load tables', 'error');
     }
   };
 
@@ -198,6 +237,7 @@ export default function TableLayoutScreen({ navigation }: any) {
     setRefreshing(true);
     if (restaurantId) {
       await loadTables(restaurantId);
+      showToast('Tables refreshed', 'success');
     }
     setRefreshing(false);
   }, [restaurantId, selectedFloor]);
@@ -240,9 +280,9 @@ export default function TableLayoutScreen({ navigation }: any) {
       });
     } catch (error) {
       console.error('Navigation error:', error);
-      Alert.alert('Error', 'Failed to navigate to order screen');
+      showToast('Failed to open table', 'error');
     }
-  }, [navigation]);
+  }, [navigation, showToast]);
 
   const handleTablePress = useCallback((table: Table) => {
     console.log('Table pressed:', table.id, table.status);
@@ -250,26 +290,51 @@ export default function TableLayoutScreen({ navigation }: any) {
     if (table.status === 'available') {
       setSelectedTable(table);
       setGuestCount('2');
+      setShowCapacityWarning(false);
       setShowGuestModal(true);
+      showToast(`Table ${table.number} selected`, 'info');
     } else if (table.status === 'occupied') {
       navigateToTableOrder(table);
     } else if (table.status === 'reserved') {
-      Alert.alert(
-        'Reserved Table',
-        'This table is reserved. Would you like to view the reservation?',
-        [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'View', onPress: () => Alert.alert('Coming Soon', 'Reservation details coming soon') },
-        ]
-      );
+      showToast('This table is reserved', 'warning');
     } else if (table.status === 'cleaning') {
-      Alert.alert(
-        'Table Being Cleaned',
-        'This table is currently being cleaned. It will be available soon.',
-        [{ text: 'OK' }]
-      );
+      showToast('Table is being cleaned', 'info');
     }
-  }, [navigateToTableOrder]);
+  }, [navigateToTableOrder, showToast]);
+
+  // Validate guest count against capacity
+  const validateGuestCount = useCallback((count: string) => {
+    if (!selectedTable) return;
+    
+    const guestNum = parseInt(count) || 0;
+    const capacity = toNumber(selectedTable.capacity) || 10;
+    
+    if (guestNum > capacity) {
+      setShowCapacityWarning(true);
+    } else {
+      setShowCapacityWarning(false);
+    }
+  }, [selectedTable]);
+
+  // Handle guest count change with validation
+  const handleGuestCountChange = useCallback((value: string) => {
+    setGuestCount(value);
+    validateGuestCount(value);
+  }, [validateGuestCount]);
+
+  // Handle increment/decrement with validation
+  const handleGuestIncrement = useCallback((delta: number) => {
+    const current = parseInt(guestCount) || 0;
+    const newValue = Math.max(1, current + delta);
+    setGuestCount(String(newValue));
+    validateGuestCount(String(newValue));
+  }, [guestCount, validateGuestCount]);
+
+  // Handle quick select with validation
+  const handleQuickSelect = useCallback((num: number) => {
+    setGuestCount(String(num));
+    validateGuestCount(String(num));
+  }, [validateGuestCount]);
 
   const handleStartSession = async () => {
     if (!selectedTable || !restaurantId) {
@@ -279,21 +344,42 @@ export default function TableLayoutScreen({ navigation }: any) {
 
     const count = parseInt(guestCount);
     if (isNaN(count) || count < 1) {
-      Alert.alert('Invalid', 'Please enter a valid guest count');
+      showToast('Please enter a valid guest count', 'error');
       return;
     }
 
     const capacity = toNumber(selectedTable.capacity) || 10;
+    
+    // Show warning toast if exceeding capacity
     if (count > capacity) {
+      showToast(
+        `⚠️ Warning: Table ${selectedTable.number} capacity is ${capacity} seats. You entered ${count} guests - exceeds by ${count - capacity}!`,
+        'warning'
+      );
+      
+      // Ask for confirmation
       Alert.alert(
         'Exceeds Capacity',
-        `This table has a capacity of ${capacity}. Continue anyway?`,
+        `Table ${selectedTable.number} has a capacity of ${capacity} seats.\n\nYou are trying to seat ${count} guests (${count - capacity} more than capacity).\n\nDo you want to continue anyway?`,
         [
-          { text: 'Cancel', style: 'cancel' },
-          { text: 'Continue', onPress: () => startSession(count) },
+          { 
+            text: 'Cancel', 
+            style: 'cancel',
+            onPress: () => showToast('Seating cancelled', 'info')
+          },
+          { 
+            text: 'Continue Anyway', 
+            style: 'destructive',
+            onPress: () => startSession(count) 
+          },
         ]
       );
       return;
+    }
+
+    // Capacity is OK, proceed
+    if (count === capacity) {
+      showToast(`Table ${selectedTable.number} will be at full capacity (${capacity} seats)`, 'info');
     }
 
     await startSession(count);
@@ -318,6 +404,10 @@ export default function TableLayoutScreen({ navigation }: any) {
 
       // Close modal first
       setShowGuestModal(false);
+      setShowCapacityWarning(false);
+
+      // Show success toast
+      showToast(`✓ Table ${selectedTable.number} seated with ${count} guests`, 'success');
 
       // Reload tables to get updated data
       await loadTables(restaurantId);
@@ -350,9 +440,9 @@ export default function TableLayoutScreen({ navigation }: any) {
     } catch (error: any) {
       console.error('Start session error:', error);
       console.error('Error response:', error.response?.data);
-      Alert.alert(
-        'Error', 
-        error.response?.data?.detail || error.message || 'Failed to start session'
+      showToast(
+        error.response?.data?.detail || 'Failed to start session', 
+        'error'
       );
     } finally {
       setStartingSession(false);
@@ -372,6 +462,12 @@ export default function TableLayoutScreen({ navigation }: any) {
     return { available, occupied, reserved, total };
   }, [filteredTables]);
 
+  // Handle floor change with toast
+  const handleFloorChange = useCallback((floor: string) => {
+    setSelectedFloor(floor);
+    showToast(`Viewing ${floor}`, 'info');
+  }, [showToast]);
+
   if (loading && tables.length === 0) {
     return (
       <View style={[commonStyles.centered, { backgroundColor: '#f8f9fa' }]}>
@@ -385,6 +481,25 @@ export default function TableLayoutScreen({ navigation }: any) {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+      {/* Toast Container */}
+      <View style={styles.toastContainer}>
+        {toasts.map((toast) => {
+          const toastStyle = getToastStyle(toast.type);
+          return (
+            <Animated.View
+              key={toast.id}
+              style={[styles.toast, { backgroundColor: toastStyle.backgroundColor }]}
+            >
+              <Ionicons name={toastStyle.icon} size={20} color={colors.white} />
+              <Text style={styles.toastText}>{toast.message}</Text>
+              <TouchableOpacity onPress={() => removeToast(toast.id)}>
+                <Ionicons name="close" size={18} color={colors.white} />
+              </TouchableOpacity>
+            </Animated.View>
+          );
+        })}
+      </View>
+
       {/* Header */}
       <View style={styles.header}>
         <View style={styles.headerTop}>
@@ -438,7 +553,7 @@ export default function TableLayoutScreen({ navigation }: any) {
                   styles.floorTab,
                   selectedFloor === floor && styles.floorTabActive,
                 ]}
-                onPress={() => setSelectedFloor(floor)}
+                onPress={() => handleFloorChange(floor)}
               >
                 <Text
                   style={[
@@ -585,14 +700,12 @@ export default function TableLayoutScreen({ navigation }: any) {
           onPress={() => {
             const availableTables = tables.filter((t) => t.status === 'available');
             if (availableTables.length === 0) {
-              Alert.alert(
-                'No Available Tables',
-                'All tables are currently occupied or reserved.'
-              );
+              showToast('No tables available', 'warning');
               return;
             }
             setSelectedTable(availableTables[0]);
             setGuestCount('2');
+            setShowCapacityWarning(false);
             setShowGuestModal(true);
           }}
         >
@@ -607,7 +720,7 @@ export default function TableLayoutScreen({ navigation }: any) {
         
         <TouchableOpacity
           style={[styles.actionButton, styles.secondaryAction]}
-          onPress={() => Alert.alert('Coming Soon', 'Reservations feature coming soon')}
+          onPress={() => showToast('Reservations coming soon!', 'info')}
         >
           <Ionicons name="calendar" size={20} color={colors.blue} />
           <Text style={styles.secondaryActionText}>Reservations</Text>
@@ -622,6 +735,7 @@ export default function TableLayoutScreen({ navigation }: any) {
         onRequestClose={() => {
           setShowGuestModal(false);
           setSelectedTable(null);
+          setShowCapacityWarning(false);
         }}
       >
         <View style={styles.modalOverlay}>
@@ -634,6 +748,7 @@ export default function TableLayoutScreen({ navigation }: any) {
                 onPress={() => {
                   setShowGuestModal(false);
                   setSelectedTable(null);
+                  setShowCapacityWarning(false);
                 }}
               >
                 <Ionicons name="close" size={24} color={colors.black} />
@@ -648,9 +763,23 @@ export default function TableLayoutScreen({ navigation }: any) {
                   <View style={styles.selectedTableMeta}>
                     <Ionicons name="people" size={16} color={colors.blackLight} />
                     <Text style={styles.selectedTableCapacity}>
-                      Capacity: {toNumber(selectedTable.capacity) || '-'}
+                      Capacity: {toNumber(selectedTable.capacity) || '-'} seats
                     </Text>
                   </View>
+                </View>
+              </View>
+            )}
+
+            {/* Capacity Warning Banner */}
+            {showCapacityWarning && selectedTable && (
+              <View style={styles.capacityWarningBanner}>
+                <Ionicons name="warning" size={20} color="#F59E0B" />
+                <View style={styles.capacityWarningContent}>
+                  <Text style={styles.capacityWarningTitle}>Exceeds Capacity!</Text>
+                  <Text style={styles.capacityWarningText}>
+                    Table {selectedTable.number} can only accommodate {toNumber(selectedTable.capacity)} guests. 
+                    You entered {guestCount} - that's {parseInt(guestCount) - toNumber(selectedTable.capacity)} more than capacity.
+                  </Text>
                 </View>
               </View>
             )}
@@ -661,27 +790,24 @@ export default function TableLayoutScreen({ navigation }: any) {
               <View style={styles.guestInputRow}>
                 <TouchableOpacity
                   style={styles.guestButton}
-                  onPress={() => {
-                    const current = parseInt(guestCount) || 0;
-                    if (current > 1) setGuestCount(String(current - 1));
-                  }}
+                  onPress={() => handleGuestIncrement(-1)}
                 >
                   <Ionicons name="remove" size={24} color={colors.black} />
                 </TouchableOpacity>
                 <TextInput
-                  style={styles.guestInput}
+                  style={[
+                    styles.guestInput,
+                    showCapacityWarning && styles.guestInputWarning
+                  ]}
                   value={guestCount}
-                  onChangeText={setGuestCount}
+                  onChangeText={handleGuestCountChange}
                   keyboardType="number-pad"
                   textAlign="center"
                   selectTextOnFocus
                 />
                 <TouchableOpacity
                   style={styles.guestButton}
-                  onPress={() => {
-                    const current = parseInt(guestCount) || 0;
-                    setGuestCount(String(current + 1));
-                  }}
+                  onPress={() => handleGuestIncrement(1)}
                 >
                   <Ionicons name="add" size={24} color={colors.black} />
                 </TouchableOpacity>
@@ -692,25 +818,40 @@ export default function TableLayoutScreen({ navigation }: any) {
             <View style={styles.quickSelectContainer}>
               <Text style={styles.quickSelectLabel}>Quick Select</Text>
               <View style={styles.quickSelectRow}>
-                {[1, 2, 3, 4, 5, 6].map((num) => (
-                  <TouchableOpacity
-                    key={num}
-                    style={[
-                      styles.quickSelectButton,
-                      parseInt(guestCount) === num && styles.quickSelectButtonActive,
-                    ]}
-                    onPress={() => setGuestCount(String(num))}
-                  >
-                    <Text
+                {[1, 2, 3, 4, 5, 6].map((num) => {
+                  const capacity = selectedTable ? toNumber(selectedTable.capacity) : 10;
+                  const exceedsCapacity = num > capacity;
+                  
+                  return (
+                    <TouchableOpacity
+                      key={num}
                       style={[
-                        styles.quickSelectText,
-                        parseInt(guestCount) === num && styles.quickSelectTextActive,
+                        styles.quickSelectButton,
+                        parseInt(guestCount) === num && styles.quickSelectButtonActive,
+                        exceedsCapacity && styles.quickSelectButtonWarning,
                       ]}
+                      onPress={() => handleQuickSelect(num)}
                     >
-                      {num}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <Text
+                        style={[
+                          styles.quickSelectText,
+                          parseInt(guestCount) === num && styles.quickSelectTextActive,
+                          exceedsCapacity && styles.quickSelectTextWarning,
+                        ]}
+                      >
+                        {num}
+                      </Text>
+                      {exceedsCapacity && (
+                        <Ionicons 
+                          name="warning" 
+                          size={10} 
+                          color="#F59E0B" 
+                          style={styles.quickSelectWarningIcon}
+                        />
+                      )}
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             </View>
 
@@ -721,12 +862,17 @@ export default function TableLayoutScreen({ navigation }: any) {
                 onPress={() => {
                   setShowGuestModal(false);
                   setSelectedTable(null);
+                  setShowCapacityWarning(false);
                 }}
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.confirmButton, startingSession && styles.buttonDisabled]}
+                style={[
+                  styles.confirmButton, 
+                  startingSession && styles.buttonDisabled,
+                  showCapacityWarning && styles.confirmButtonWarning
+                ]}
                 onPress={handleStartSession}
                 disabled={startingSession}
               >
@@ -734,8 +880,14 @@ export default function TableLayoutScreen({ navigation }: any) {
                   <ActivityIndicator size="small" color="#fff" />
                 ) : (
                   <>
-                    <Ionicons name="checkmark" size={20} color="#fff" />
-                    <Text style={styles.confirmButtonText}>Start Session</Text>
+                    <Ionicons 
+                      name={showCapacityWarning ? "warning" : "checkmark"} 
+                      size={20} 
+                      color="#fff" 
+                    />
+                    <Text style={styles.confirmButtonText}>
+                      {showCapacityWarning ? 'Seat Anyway' : 'Start Session'}
+                    </Text>
                   </>
                 )}
               </TouchableOpacity>
@@ -760,6 +912,38 @@ const createStyles = (
     container: {
       flex: 1,
       backgroundColor: '#f8f9fa',
+    },
+
+    // Toast Styles
+    toastContainer: {
+      position: 'absolute',
+      top: insets.top + 10,
+      left: spacing.md,
+      right: spacing.md,
+      zIndex: 9999,
+      alignItems: 'center',
+    },
+    toast: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      borderRadius: borderRadius.md,
+      marginBottom: spacing.sm,
+      gap: spacing.sm,
+      minWidth: 280,
+      maxWidth: 500,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 4 },
+      shadowOpacity: 0.25,
+      shadowRadius: 8,
+      elevation: 6,
+    },
+    toastText: {
+      flex: 1,
+      color: colors.white,
+      fontSize: 14,
+      fontWeight: '600',
     },
 
     // Header
@@ -1048,19 +1232,20 @@ const createStyles = (
     modalOverlay: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.5)',
-      justifyContent: isMobile ? 'flex-end' : 'center',
-      alignItems: isMobile ? 'stretch' : 'center',
+      justifyContent: 'center',
+      alignItems: 'center',
+      padding: spacing.md,
     },
     modalContent: {
       backgroundColor: '#fff',
       borderRadius: borderRadius.lg,
       padding: spacing.lg,
-      width: isMobile ? '100%' : 400,
-      maxWidth: 400,
+      width: '100%',
+      maxWidth: 360,
+      maxHeight: '90%',
     },
     modalContentMobile: {
-      borderBottomLeftRadius: 0,
-      borderBottomRightRadius: 0,
+      maxWidth: screenWidth - spacing.md * 2,
       paddingBottom: spacing.lg + insets.bottom,
     },
     modalHeader: {
@@ -1080,7 +1265,7 @@ const createStyles = (
 
     // Selected Table Info
     selectedTableInfo: {
-      marginBottom: spacing.lg,
+      marginBottom: spacing.md,
     },
     selectedTableCard: {
       backgroundColor: '#f8f9fa',
@@ -1089,10 +1274,10 @@ const createStyles = (
       alignItems: 'center',
     },
     selectedTableNumber: {
-      fontSize: 24,
+      fontSize: 22,
       fontWeight: '700',
       color: colors.black,
-      marginBottom: spacing.xs,
+      marginBottom: 4,
     },
     selectedTableMeta: {
       flexDirection: 'row',
@@ -1100,8 +1285,35 @@ const createStyles = (
       gap: spacing.xs,
     },
     selectedTableCapacity: {
-      fontSize: 14,
+      fontSize: 13,
       color: colors.blackLight,
+    },
+
+    // Capacity Warning Banner
+    capacityWarningBanner: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      backgroundColor: '#FEF3C7',
+      borderRadius: borderRadius.md,
+      padding: spacing.sm,
+      marginBottom: spacing.md,
+      gap: spacing.sm,
+      borderWidth: 1,
+      borderColor: '#F59E0B',
+    },
+    capacityWarningContent: {
+      flex: 1,
+    },
+    capacityWarningTitle: {
+      fontSize: 13,
+      fontWeight: '700',
+      color: '#B45309',
+      marginBottom: 2,
+    },
+    capacityWarningText: {
+      fontSize: 12,
+      color: '#92400E',
+      lineHeight: 16,
     },
 
     // Guest Input
@@ -1117,22 +1329,36 @@ const createStyles = (
     guestInputRow: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: spacing.md,
+      justifyContent: 'center',
+      gap: spacing.sm,
     },
     guestButton: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
+      width: 44,
+      height: 44,
+      borderRadius: 22,
       backgroundColor: '#f0f0f0',
       alignItems: 'center',
       justifyContent: 'center',
+      flexShrink: 0,
     },
     guestInput: {
-      flex: 1,
-      fontSize: 32,
+      width: 100,
+      maxWidth: 120,
+      fontSize: 28,
       fontWeight: '700',
       color: colors.black,
       paddingVertical: spacing.sm,
+      paddingHorizontal: spacing.md,
+      backgroundColor: '#f8f9fa',
+      borderRadius: borderRadius.md,
+      borderWidth: 2,
+      borderColor: '#e0e0e0',
+      textAlign: 'center',
+    },
+    guestInputWarning: {
+      color: '#F59E0B',
+      borderColor: '#F59E0B',
+      backgroundColor: '#FEF3C7',
     },
 
     // Quick Select
@@ -1147,17 +1373,25 @@ const createStyles = (
     },
     quickSelectRow: {
       flexDirection: 'row',
-      gap: spacing.sm,
+      justifyContent: 'space-between',
+      gap: spacing.xs,
     },
     quickSelectButton: {
-      flex: 1,
-      paddingVertical: spacing.sm,
+      width: 44,
+      height: 44,
       borderRadius: borderRadius.md,
       backgroundColor: '#f0f0f0',
       alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
     },
     quickSelectButtonActive: {
       backgroundColor: colors.blue,
+    },
+    quickSelectButtonWarning: {
+      backgroundColor: '#FEF3C7',
+      borderWidth: 1,
+      borderColor: '#F59E0B',
     },
     quickSelectText: {
       fontSize: 16,
@@ -1167,11 +1401,20 @@ const createStyles = (
     quickSelectTextActive: {
       color: '#fff',
     },
+    quickSelectTextWarning: {
+      color: '#B45309',
+    },
+    quickSelectWarningIcon: {
+      position: 'absolute',
+      top: 2,
+      right: 2,
+    },
 
     // Modal Actions
     modalActions: {
       flexDirection: 'row',
-      gap: spacing.md,
+      gap: spacing.sm,
+      marginTop: spacing.sm,
     },
     cancelButton: {
       flex: 1,
@@ -1179,9 +1422,10 @@ const createStyles = (
       borderRadius: borderRadius.md,
       backgroundColor: '#f0f0f0',
       alignItems: 'center',
+      justifyContent: 'center',
     },
     cancelButtonText: {
-      fontSize: 16,
+      fontSize: 15,
       fontWeight: '600',
       color: colors.black,
     },
@@ -1195,8 +1439,11 @@ const createStyles = (
       justifyContent: 'center',
       gap: spacing.xs,
     },
+    confirmButtonWarning: {
+      backgroundColor: '#F59E0B',
+    },
     confirmButtonText: {
-      fontSize: 16,
+      fontSize: 15,
       fontWeight: '600',
       color: '#fff',
     },
