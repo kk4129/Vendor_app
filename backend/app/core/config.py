@@ -26,8 +26,8 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
     
     # Database
-    DATABASE_URL: str = "postgresql://postgres:122333@localhost:5432/shopinstreet_dev"
-    SYNC_DATABASE_URL: str = "postgresql://postgres:122333@localhost:5432/shopinstreet_dev"
+    DATABASE_URL: str = "postgresql://postgres:123456@localhost:5432/shopinstreet_dev"
+    SYNC_DATABASE_URL: str = "postgresql://postgres:123456@localhost:5432/shopinstreet_dev"
     
     # JWT
     JWT_SECRET_KEY: str = "your-jwt-secret-key"

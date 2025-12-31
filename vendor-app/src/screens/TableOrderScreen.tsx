@@ -1,5 +1,12 @@
 /**
- * Table Order Screen - With Per-Item Status Display
+ * Table Order Screen - With Kitchen Receipt Printing (Matching POSScreen Format)
+ * 
+ * FEATURES:
+ * - Auto-prints kitchen receipt when sending orders
+ * - Exact same receipt format as POSScreen
+ * - Simple black and white thermal printer format
+ * - Shows table number prominently
+ * - Per-item status display with color coding
  */
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -43,6 +50,19 @@ interface CartItem {
   price: number;
 }
 
+// Restaurant details interface
+interface RestaurantDetails {
+  id: string;
+  name: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  gstin?: string;
+  fssai_license?: string;
+}
+
 const getOrderStatusInfo = (status: string) => {
   const configs: Record<string, any> = {
     pending: { label: 'Pending', color: '#FF9800', bgColor: '#FFF3E0', icon: 'time-outline' },
@@ -68,6 +88,218 @@ const ITEM_STATUS_CONFIG: Record<string, { color: string; bgColor: string; label
 
 const getItemStatusInfo = (status: string) => ITEM_STATUS_CONFIG[status] || ITEM_STATUS_CONFIG['pending'];
 
+// ============== KITCHEN RECEIPT GENERATOR - EXACT MATCH WITH POSSCREEN ==============
+const generateKitchenReceipt = (
+  orderData: any,
+  restaurantData: RestaurantDetails | null,
+  isQuickServe: boolean = false
+): string => {
+  // Strict ASCII sanitizer - only allows printable ASCII characters (32-126)
+  const toASCII = (text: any): string => {
+    if (text === null || text === undefined) return '';
+    const str = String(text);
+    let result = '';
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code >= 32 && code <= 126) {
+        result += str.charAt(i);
+      }
+    }
+    return result;
+  };
+
+  // Truncate text to max length
+  const truncate = (text: any, maxLen: number): string => {
+    const clean = toASCII(text);
+    if (clean.length > maxLen) {
+      return clean.substring(0, maxLen - 2) + '..';
+    }
+    return clean;
+  };
+
+  // Format date - ULTRA SAFE, no locale functions, pure ASCII
+  const getDateTime = (): string => {
+    const now = new Date();
+    const day = now.getDate();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear() % 100;
+    const hours = now.getHours();
+    const mins = now.getMinutes();
+    
+    const dayStr = day < 10 ? '0' + day : '' + day;
+    const monthStr = month < 10 ? '0' + month : '' + month;
+    const yearStr = year < 10 ? '0' + year : '' + year;
+    
+    // 12-hour format
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    let hour12 = hours % 12;
+    if (hour12 === 0) hour12 = 12;
+    const hourStr = hour12 < 10 ? '0' + hour12 : '' + hour12;
+    const minStr = mins < 10 ? '0' + mins : '' + mins;
+    
+    return dayStr + '-' + monthStr + '-' + yearStr + ' ' + hourStr + ':' + minStr + ' ' + ampm;
+  };
+
+  // Get order number
+  const orderNum = truncate(orderData.order_number || 'NEW', 25);
+  
+  // Get table number or customer info
+  let serviceInfo = '';
+  if (isQuickServe) {
+    serviceInfo = 'TAKEAWAY';
+    if (orderData.customer_name) {
+      serviceInfo += ' - ' + truncate(orderData.customer_name, 15);
+    }
+  } else if (orderData.table_number) {
+    serviceInfo = 'TABLE ' + truncate(orderData.table_number, 10);
+  } else {
+    serviceInfo = 'DINE-IN';
+  }
+
+  // Build items HTML
+  let itemsHTML = '';
+  if (orderData.items && Array.isArray(orderData.items)) {
+    orderData.items.forEach((item: any) => {
+      const safeName = truncate(item.item_name || item.name || 'Item', 28);
+      const qty = parseInt(String(item.quantity)) || 1;
+      
+      // Create item row with quantity prominently displayed
+      itemsHTML += '<tr>';
+      itemsHTML += '<td style="font-size:14pt;font-weight:bold;padding:3mm 0">';
+      itemsHTML += qty + 'x ' + safeName;
+      
+      // Add customizations if any
+      if (item.customizations && item.customizations.length > 0) {
+        itemsHTML += '<br><span style="font-size:10pt;font-weight:normal;margin-left:10mm">';
+        itemsHTML += truncate(item.customizations.join(', '), 30);
+        itemsHTML += '</span>';
+      }
+      
+      itemsHTML += '</td>';
+      itemsHTML += '</tr>';
+      
+      // Add separator line between items
+      itemsHTML += '<tr><td><div style="border-bottom:1px dashed #999;margin:2mm 0"></div></td></tr>';
+    });
+  }
+
+  // Build the HTML - Kitchen-specific format (EXACT MATCH WITH POSSCREEN)
+  let html = '';
+  html += '<!DOCTYPE html>';
+  html += '<html>';
+  html += '<head>';
+  html += '<meta charset="us-ascii">';
+  html += '<title>Kitchen Order</title>';
+  html += '<style>';
+  html += '@page{size:58mm auto;margin:0}';
+  html += '@media print{.no-print{display:none}}';
+  html += 'body{font-family:Arial,sans-serif;font-size:12pt;width:58mm;padding:2mm;margin:0}';
+  html += '.header{text-align:center;font-size:16pt;font-weight:bold;margin-bottom:3mm}';
+  html += '.order-type{background:#000;color:#fff;text-align:center;font-size:14pt;font-weight:bold;padding:2mm;margin:2mm 0}';
+  html += '.order-info{text-align:center;font-size:12pt;font-weight:bold;margin-bottom:2mm}';
+  html += '.service-info{text-align:center;font-size:14pt;font-weight:bold;background:#f0f0f0;padding:2mm;margin:2mm 0}';
+  html += '.datetime{text-align:center;font-size:10pt;margin-bottom:2mm}';
+  html += '.line{border-bottom:2px solid #000;margin:2mm 0}';
+  html += 'table{width:100%;border-collapse:collapse}';
+  html += 'td{padding:1mm 0}';
+  html += '.items-header{font-size:12pt;font-weight:bold;text-align:center;margin:2mm 0}';
+  html += '.footer{text-align:center;font-size:10pt;margin-top:3mm}';
+  html += '.cut{text-align:center;font-size:9pt;margin-top:4mm}';
+  html += '.fire-icon{font-size:18pt;margin:0 2mm}';
+  html += '</style>';
+  html += '</head>';
+  html += '<body>';
+  
+  // Kitchen header
+  html += '<div class="header">*** KITCHEN ORDER ***</div>';
+  
+  // Order type badge
+  if (isQuickServe) {
+    html += '<div class="order-type">TAKEAWAY ORDER</div>';
+  } else {
+    html += '<div class="order-type">DINE-IN ORDER</div>';
+  }
+  
+  // Order number
+  html += '<div class="order-info">ORDER #' + orderNum + '</div>';
+  
+  // Service info (Table or Customer)
+  html += '<div class="service-info">' + serviceInfo + '</div>';
+  
+  // Date/time
+  html += '<div class="datetime">' + getDateTime() + '</div>';
+  
+  html += '<div class="line"></div>';
+  
+  // Items header
+  html += '<div class="items-header">--- PREPARE ---</div>';
+  
+  // Items table
+  html += '<table>' + itemsHTML + '</table>';
+  
+  html += '<div class="line"></div>';
+  
+  // Item count
+  const itemCount = orderData.items ? orderData.items.length : 0;
+  html += '<div class="footer">';
+  html += '<strong>Total Items: ' + itemCount + '</strong><br>';
+  html += '<span style="font-size:14pt">FIRE ORDER!</span>';
+  html += '</div>';
+  
+  // Cut line
+  html += '<div class="cut">--------------------------------</div>';
+  
+  // Optionally add a second copy for kitchen display (only for dine-in)
+  if (!isQuickServe) {
+    html += '<div style="page-break-before:always"></div>';
+    html += '<div class="header">*** KITCHEN COPY ***</div>';
+    html += '<div class="order-info">ORDER #' + orderNum + '</div>';
+    html += '<div class="service-info">' + serviceInfo + '</div>';
+    html += '<div class="datetime">' + getDateTime() + '</div>';
+    html += '<div class="cut">--------------------------------</div>';
+  }
+  
+  html += '</body>';
+  html += '</html>';
+  
+  return html;
+};
+
+// Function to print kitchen receipt - EXACT MATCH WITH POSSCREEN
+const printKitchenReceipt = (
+  orderData: any,
+  restaurantData: RestaurantDetails | null,
+  isQuickServe: boolean = false
+): Promise<void> => {
+  return new Promise((resolve) => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const receiptHTML = generateKitchenReceipt(orderData, restaurantData, isQuickServe);
+      const printWindow = window.open('', '_blank', 'width=300,height=600');
+      
+      if (printWindow) {
+        printWindow.document.write(receiptHTML);
+        printWindow.document.close();
+        
+        // Auto-print after a short delay
+        setTimeout(() => {
+          printWindow.print();
+          // Close window after print dialog
+          setTimeout(() => {
+            printWindow.close();
+            resolve();
+          }, 1000);
+        }, 100);
+      } else {
+        console.error('Failed to open print window');
+        resolve();
+      }
+    } else {
+      console.log('Printing not supported on this platform');
+      resolve();
+    }
+  });
+};
+
 export default function TableOrderScreen({ route, navigation }: any) {
   const { tableId, table } = route.params;
   const { width: screenWidth } = useWindowDimensions();
@@ -84,6 +316,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [cart, setCart] = useState<CartItem[]>([]);
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
+  const [restaurantData, setRestaurantData] = useState<RestaurantDetails | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showClearTableModal, setShowClearTableModal] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -114,6 +347,20 @@ export default function TableOrderScreen({ route, navigation }: any) {
       if (restaurantRes.data?.length > 0) {
         const rest = restaurantRes.data[0];
         setRestaurantId(rest.id);
+        
+        // Store restaurant data for receipt printing
+        setRestaurantData({
+          id: rest.id,
+          name: rest.name || 'Restaurant',
+          phone: rest.phone,
+          address: rest.address,
+          city: rest.city,
+          state: rest.state,
+          pincode: rest.pincode,
+          gstin: rest.gstin,
+          fssai_license: rest.fssai_license,
+        });
+        
         let loadedTable = table || null;
         if (tableId) { const t = await tableAPI.getTable(tableId); loadedTable = t.data; setTableData(loadedTable); }
         const [catRes, itemRes] = await Promise.all([menuAPI.getCategories(rest.id), menuAPI.getMenuItems(rest.id)]);
@@ -225,6 +472,10 @@ export default function TableOrderScreen({ route, navigation }: any) {
     if (!restaurantId || !tableData) { showToast('Missing info', 'error'); return; }
     try {
       setLoading(true);
+      
+      // Check for existing orders to determine if this is additional items
+      const isAdditionalItems = existingOrders.length > 0;
+      
       if (!activeSessionId) {
         await loadActiveSession(restaurantId);
         if (!activeSessionId) {
@@ -232,17 +483,69 @@ export default function TableOrderScreen({ route, navigation }: any) {
           setActiveSessionId(sRes.data.id);
         }
       }
+      
       const sub = cart.reduce((s, i) => s + i.price, 0);
-      await orderAPI.createOrder({
-        restaurant_id: restaurantId, order_type: 'dine_in', order_source: 'pos', table_id: tableId, table_number: tableData.number,
-        items: cart.map(c => ({ menu_item_id: c.item.id, item_name: c.item.name, quantity: c.quantity, unit_price: c.price / c.quantity, total_price: c.price })),
-        subtotal: sub, discount_amount: 0, delivery_charges: 0, tax_amount: sub * 0.18, total_amount: sub * 1.18
-      });
+      
+      // Generate a temporary order number for the kitchen receipt
+      const timestamp = Date.now().toString().slice(-6);
+      const orderNumber = `DI-${timestamp}`;
+      
+      // Prepare order data for kitchen receipt
+      const kitchenOrderData = {
+        order_number: orderNumber,
+        table_number: tableData.number,
+        items: cart.map(c => ({
+          menu_item_id: c.item.id,
+          item_name: c.item.name,
+          name: c.item.name, // Include both for compatibility
+          quantity: c.quantity,
+          unit_price: c.price / c.quantity,
+          total_price: c.price,
+          variant: c.variant,
+          customizations: c.customizations
+        })),
+        order_type: 'dine_in',
+      };
+
+      // Print kitchen receipt BEFORE creating order (using POSSCREEN format)
+      try {
+        console.log('Printing kitchen receipt for table order...');
+        await printKitchenReceipt(kitchenOrderData, restaurantData, false); // false = not quick serve
+        showToast('Kitchen order sent to printer', 'success');
+      } catch (printError) {
+        console.error('Failed to print kitchen receipt:', printError);
+        // Continue even if printing fails
+      }
+
+      // Create the order in the backend
+      const orderData = {
+        restaurant_id: restaurantId, 
+        order_type: 'dine_in', 
+        order_source: 'pos', 
+        table_id: tableId, 
+        table_number: tableData.number,
+        items: cart.map(c => ({ 
+          menu_item_id: c.item.id, 
+          item_name: c.item.name, 
+          quantity: c.quantity, 
+          unit_price: c.price / c.quantity, 
+          total_price: c.price 
+        })),
+        subtotal: sub, 
+        discount_amount: 0, 
+        delivery_charges: 0, 
+        tax_amount: sub * 0.18, 
+        total_amount: sub * 1.18
+      };
+      
+      await orderAPI.createOrder(orderData);
       await loadExistingOrders(restaurantId);
       if (tableId) { const t = await tableAPI.getTable(tableId); setTableData(t.data); }
-      showToast('Order sent!', 'success');
+      showToast(isAdditionalItems ? 'Additional items sent!' : 'Order sent!', 'success');
       setCart([]);
-    } catch (e: any) { showToast(e.response?.data?.detail || 'Failed', 'error'); }
+    } catch (e: any) { 
+      showToast(e.response?.data?.detail || 'Failed', 'error'); 
+    }
     finally { setLoading(false); }
   };
 
@@ -251,7 +554,13 @@ export default function TableOrderScreen({ route, navigation }: any) {
     if (!existingOrders.length) { Alert.alert('No Orders'); return; }
     const unpaid = existingOrders.filter(o => o.payment_status !== 'paid' && o.status !== 'cancelled');
     if (!unpaid.length) { Alert.alert('All Paid'); return; }
-    const nav = () => navigation.navigate('Payment', { orders: unpaid, tableId, activeSessionId, restaurantId });
+    const nav = () => navigation.navigate('Payment', { 
+      orders: unpaid, 
+      tableId, 
+      activeSessionId, 
+      restaurantId,
+      restaurant: restaurantData 
+    });
     Platform.OS === 'web' ? requestAnimationFrame(() => setTimeout(nav, 0)) : nav();
   };
 

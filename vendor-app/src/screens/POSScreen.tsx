@@ -1,12 +1,20 @@
 /**
- * POS (Point of Sale) Screen
+ * POS (Point of Sale) Screen with Kitchen Receipt Printing
+ * 
+ * COMPLETE WORKING VERSION
+ * 
+ * FEATURES:
+ * - Auto-prints kitchen receipt when order is created at checkout
+ * - Thermal printer compatible (58mm, ASCII-only)  
+ * - Shows items to prepare without prices for kitchen staff
+ * - Separate receipts for Dine-In and Quick Serve orders
+ * - Kitchen display format with item quantities prominent
  * 
  * Two main categories:
- * 1. Dine-In - Shows TableLayoutScreen embedded (table grid)
- * 2. Quick Serve - Shows QuickServeScreen embedded (direct order)
- * 
- * The table layout and quick serve are rendered INSIDE this screen,
- * not as separate navigation screens.
+ * 1. Dine-In - Shows table layout with grid view
+ *    - Prints table number prominently
+ * 2. Quick Serve - Shows menu with cart for takeaway
+ *    - Prints "TAKEAWAY" with customer name if provided
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -24,6 +32,8 @@ import {
   Animated,
   useWindowDimensions,
   ActivityIndicator,
+  Keyboard,
+  Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -57,6 +67,19 @@ interface CartItem {
   price: number;
 }
 
+// Restaurant details interface
+interface RestaurantDetails {
+  id: string;
+  name: string;
+  phone?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  gstin?: string;
+  fssai_license?: string;
+}
+
 const STATUS_CONFIG: Record<string, StatusConfig> = {
   available: { color: '#10B981', bgColor: '#D1FAE5', label: 'Available', icon: 'checkmark-circle' },
   occupied: { color: '#EF4444', bgColor: '#FEE2E2', label: 'Occupied', icon: 'people' },
@@ -81,12 +104,233 @@ const formatCurrency = (value: any): string => {
   return `₹${num.toFixed(0)}`;
 };
 
+// Utility function to blur active element on web
+const blurActiveElementOnWeb = () => {
+  if (Platform.OS === 'web' && typeof document !== 'undefined') {
+    const activeElement = document.activeElement as HTMLElement;
+    if (activeElement?.blur) activeElement.blur();
+  }
+};
+
+// ============== KITCHEN RECEIPT GENERATOR ==============
+const generateKitchenReceipt = (
+  orderData: any,
+  restaurantData: RestaurantDetails | null,
+  isQuickServe: boolean = false
+): string => {
+  // Strict ASCII sanitizer - only allows printable ASCII characters (32-126)
+  const toASCII = (text: any): string => {
+    if (text === null || text === undefined) return '';
+    const str = String(text);
+    let result = '';
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code >= 32 && code <= 126) {
+        result += str.charAt(i);
+      }
+    }
+    return result;
+  };
+
+  // Truncate text to max length
+  const truncate = (text: any, maxLen: number): string => {
+    const clean = toASCII(text);
+    if (clean.length > maxLen) {
+      return clean.substring(0, maxLen - 2) + '..';
+    }
+    return clean;
+  };
+
+  // Format date - ULTRA SAFE, no locale functions, pure ASCII
+  const getDateTime = (): string => {
+    const now = new Date();
+    const day = now.getDate();
+    const month = now.getMonth() + 1;
+    const year = now.getFullYear() % 100;
+    const hours = now.getHours();
+    const mins = now.getMinutes();
+    
+    const dayStr = day < 10 ? '0' + day : '' + day;
+    const monthStr = month < 10 ? '0' + month : '' + month;
+    const yearStr = year < 10 ? '0' + year : '' + year;
+    
+    // 12-hour format
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    let hour12 = hours % 12;
+    if (hour12 === 0) hour12 = 12;
+    const hourStr = hour12 < 10 ? '0' + hour12 : '' + hour12;
+    const minStr = mins < 10 ? '0' + mins : '' + mins;
+    
+    return dayStr + '-' + monthStr + '-' + yearStr + ' ' + hourStr + ':' + minStr + ' ' + ampm;
+  };
+
+  // Get order number
+  const orderNum = truncate(orderData.order_number || 'NEW', 25);
+  
+  // Get table number or customer info
+  let serviceInfo = '';
+  if (isQuickServe) {
+    serviceInfo = 'TAKEAWAY';
+    if (orderData.customer_name) {
+      serviceInfo += ' - ' + truncate(orderData.customer_name, 15);
+    }
+  } else if (orderData.table_number) {
+    serviceInfo = 'TABLE ' + truncate(orderData.table_number, 10);
+  } else {
+    serviceInfo = 'DINE-IN';
+  }
+
+  // Build items HTML
+  let itemsHTML = '';
+  if (orderData.items && Array.isArray(orderData.items)) {
+    orderData.items.forEach((item: any) => {
+      const safeName = truncate(item.item_name || 'Item', 28);
+      const qty = parseInt(String(item.quantity)) || 1;
+      
+      // Create item row with quantity prominently displayed
+      itemsHTML += '<tr>';
+      itemsHTML += '<td style="font-size:14pt;font-weight:bold;padding:3mm 0">';
+      itemsHTML += qty + 'x ' + safeName;
+      
+      // Add customizations if any
+      if (item.customizations && item.customizations.length > 0) {
+        itemsHTML += '<br><span style="font-size:10pt;font-weight:normal;margin-left:10mm">';
+        itemsHTML += truncate(item.customizations.join(', '), 30);
+        itemsHTML += '</span>';
+      }
+      
+      itemsHTML += '</td>';
+      itemsHTML += '</tr>';
+      
+      // Add separator line between items
+      itemsHTML += '<tr><td><div style="border-bottom:1px dashed #999;margin:2mm 0"></div></td></tr>';
+    });
+  }
+
+  // Build the HTML - Kitchen-specific format
+  let html = '';
+  html += '<!DOCTYPE html>';
+  html += '<html>';
+  html += '<head>';
+  html += '<meta charset="us-ascii">';
+  html += '<title>Kitchen Order</title>';
+  html += '<style>';
+  html += '@page{size:58mm auto;margin:0}';
+  html += '@media print{.no-print{display:none}}';
+  html += 'body{font-family:Arial,sans-serif;font-size:12pt;width:58mm;padding:2mm;margin:0}';
+  html += '.header{text-align:center;font-size:16pt;font-weight:bold;margin-bottom:3mm}';
+  html += '.order-type{background:#000;color:#fff;text-align:center;font-size:14pt;font-weight:bold;padding:2mm;margin:2mm 0}';
+  html += '.order-info{text-align:center;font-size:12pt;font-weight:bold;margin-bottom:2mm}';
+  html += '.service-info{text-align:center;font-size:14pt;font-weight:bold;background:#f0f0f0;padding:2mm;margin:2mm 0}';
+  html += '.datetime{text-align:center;font-size:10pt;margin-bottom:2mm}';
+  html += '.line{border-bottom:2px solid #000;margin:2mm 0}';
+  html += 'table{width:100%;border-collapse:collapse}';
+  html += 'td{padding:1mm 0}';
+  html += '.items-header{font-size:12pt;font-weight:bold;text-align:center;margin:2mm 0}';
+  html += '.footer{text-align:center;font-size:10pt;margin-top:3mm}';
+  html += '.cut{text-align:center;font-size:9pt;margin-top:4mm}';
+  html += '.fire-icon{font-size:18pt;margin:0 2mm}';
+  html += '</style>';
+  html += '</head>';
+  html += '<body>';
+  
+  // Kitchen header
+  html += '<div class="header">*** KITCHEN ORDER ***</div>';
+  
+  // Order type badge
+  if (isQuickServe) {
+    html += '<div class="order-type">TAKEAWAY ORDER</div>';
+  } else {
+    html += '<div class="order-type">DINE-IN ORDER</div>';
+  }
+  
+  // Order number
+  html += '<div class="order-info">ORDER #' + orderNum + '</div>';
+  
+  // Service info (Table or Customer)
+  html += '<div class="service-info">' + serviceInfo + '</div>';
+  
+  // Date/time
+  html += '<div class="datetime">' + getDateTime() + '</div>';
+  
+  html += '<div class="line"></div>';
+  
+  // Items header
+  html += '<div class="items-header">--- PREPARE ---</div>';
+  
+  // Items table
+  html += '<table>' + itemsHTML + '</table>';
+  
+  html += '<div class="line"></div>';
+  
+  // Item count
+  const itemCount = orderData.items ? orderData.items.length : 0;
+  html += '<div class="footer">';
+  html += '<strong>Total Items: ' + itemCount + '</strong><br>';
+  html += '<span style="font-size:14pt">FIRE ORDER!</span>';
+  html += '</div>';
+  
+  // Cut line
+  html += '<div class="cut">--------------------------------</div>';
+  
+  // Optionally add a second copy for kitchen display
+  if (!isQuickServe) {
+    html += '<div style="page-break-before:always"></div>';
+    html += '<div class="header">*** KITCHEN COPY ***</div>';
+    html += '<div class="order-info">ORDER #' + orderNum + '</div>';
+    html += '<div class="service-info">' + serviceInfo + '</div>';
+    html += '<div class="datetime">' + getDateTime() + '</div>';
+    html += '<div class="cut">--------------------------------</div>';
+  }
+  
+  html += '</body>';
+  html += '</html>';
+  
+  return html;
+};
+
+// Function to print kitchen receipt
+const printKitchenReceipt = (
+  orderData: any, 
+  restaurantData: RestaurantDetails | null,
+  isQuickServe: boolean = false
+): Promise<void> => {
+  return new Promise((resolve) => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const receiptHTML = generateKitchenReceipt(orderData, restaurantData, isQuickServe);
+      const printWindow = window.open('', '_blank', 'width=300,height=600');
+      
+      if (printWindow) {
+        printWindow.document.write(receiptHTML);
+        printWindow.document.close();
+        
+        // Auto-print after a short delay
+        setTimeout(() => {
+          printWindow.print();
+          // Close window after print dialog
+          setTimeout(() => {
+            printWindow.close();
+            resolve();
+          }, 1000);
+        }, 100);
+      } else {
+        console.error('Failed to open print window');
+        resolve();
+      }
+    } else {
+      console.log('Printing not supported on this platform');
+      resolve();
+    }
+  });
+};
+
 export default function POSScreen({ navigation }: any) {
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   
   const isMobile = screenWidth < 768;
   const isTablet = screenWidth >= 768 && screenWidth < 1024;
+  const isLargeScreen = screenWidth >= 1440;
   const isSmallMobile = screenWidth < 380;
   
   // Category state
@@ -94,6 +338,7 @@ export default function POSScreen({ navigation }: any) {
   
   // Restaurant state
   const [restaurantId, setRestaurantId] = useState<string | null>(null);
+  const [restaurantData, setRestaurantData] = useState<RestaurantDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   
@@ -121,6 +366,9 @@ export default function POSScreen({ navigation }: any) {
   // Toast state
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(0);
+  
+  // For TableOrderScreen-like layout
+  const leftPanelWidth = isMobile ? '100%' : isTablet ? '40%' : '33%';
 
   // Calculate grid for tables
   const gridConfig = useMemo(() => {
@@ -141,8 +389,8 @@ export default function POSScreen({ navigation }: any) {
 
   // Memoized styles
   const styles = useMemo(
-    () => createStyles(screenWidth, isMobile, isTablet, isSmallMobile, gridConfig, insets),
-    [screenWidth, isMobile, isTablet, isSmallMobile, gridConfig, insets]
+    () => createStyles(screenWidth, isMobile, isTablet, isSmallMobile, gridConfig, insets, leftPanelWidth),
+    [screenWidth, isMobile, isTablet, isSmallMobile, gridConfig, insets, leftPanelWidth]
   );
 
   // Toast functions
@@ -187,6 +435,20 @@ export default function POSScreen({ navigation }: any) {
       if (restaurantRes.data && restaurantRes.data.length > 0) {
         const rest = restaurantRes.data[0];
         setRestaurantId(rest.id);
+        
+        // Store restaurant data for receipt printing
+        setRestaurantData({
+          id: rest.id,
+          name: rest.name || 'Restaurant',
+          phone: rest.phone,
+          address: rest.address,
+          city: rest.city,
+          state: rest.state,
+          pincode: rest.pincode,
+          gstin: rest.gstin,
+          fssai_license: rest.fssai_license,
+        });
+        
         await Promise.all([
           loadTables(rest.id),
           loadMenu(rest.id),
@@ -255,7 +517,6 @@ export default function POSScreen({ navigation }: any) {
   // Category change handler
   const handleCategoryChange = useCallback((category: OrderCategory) => {
     setActiveCategory(category);
-    // Reset states
     if (category === 'quick_serve') {
       setCart([]);
       setCustomerName('');
@@ -406,14 +667,15 @@ export default function POSScreen({ navigation }: any) {
   const addToCart = useCallback((item: MenuItem) => {
     setCart(prevCart => {
       const existingItem = prevCart.find((ci) => ci.item.id === item.id);
+      const price = item.base_price || item.variants?.[0]?.price || 0;
       if (existingItem) {
         return prevCart.map((ci) =>
           ci.item.id === item.id
-            ? { ...ci, quantity: ci.quantity + 1, price: ci.price + (item.base_price || item.variants?.[0]?.price || 0) }
+            ? { ...ci, quantity: ci.quantity + 1, price: ci.price + price }
             : ci
         );
       }
-      return [...prevCart, { item, quantity: 1, price: item.base_price || item.variants?.[0]?.price || 0 }];
+      return [...prevCart, { item, quantity: 1, price }];
     });
     showToast(`${item.name} added`, 'success');
   }, [showToast]);
@@ -439,7 +701,10 @@ export default function POSScreen({ navigation }: any) {
     return { subtotal, tax, total };
   }, [cart]);
 
-  const handleSendQuickOrder = async () => {
+  const handleCheckout = async () => {
+    Keyboard.dismiss();
+    blurActiveElementOnWeb();
+    
     if (cart.length === 0) {
       Alert.alert('Empty Cart', 'Please add items to cart');
       return;
@@ -451,21 +716,41 @@ export default function POSScreen({ navigation }: any) {
     }
 
     setSendingOrder(true);
-    const { subtotal, tax, total } = calculateTotals();
-
-    // Build order items for API
-    const orderItems = cart.map((ci) => ({
-      menu_item_id: ci.item.id,
-      item_name: ci.item.name,
-      quantity: ci.quantity,
-      unit_price: ci.price / ci.quantity,
-      total_price: ci.price,
-      variant: ci.variant || null,
-      customizations: ci.customizations || [],
-    }));
-
+    
     try {
-      // Create order via API - this MUST succeed before going to payment
+      const orderItems = cart.map((ci) => ({
+        menu_item_id: ci.item.id,
+        item_name: ci.item.name,
+        quantity: ci.quantity,
+        unit_price: ci.price / ci.quantity,
+        total_price: ci.price,
+        variant: ci.variant || null,
+        customizations: ci.customizations || [],
+      }));
+
+      const { subtotal, tax, total } = calculateTotals();
+
+      // Prepare order data for kitchen receipt
+      const kitchenOrderData = {
+        order_number: orderNumber,
+        table_number: null,
+        customer_name: customerName || null,
+        customer_phone: customerPhone || null,
+        items: orderItems,
+        order_type: 'takeaway',
+      };
+
+      // Print kitchen receipt BEFORE creating order
+      try {
+        console.log('Printing kitchen receipt...');
+        await printKitchenReceipt(kitchenOrderData, restaurantData, true);
+        showToast('Kitchen order sent to printer', 'success');
+      } catch (printError) {
+        console.error('Failed to print kitchen receipt:', printError);
+        // Continue even if printing fails
+      }
+
+      // Create the order in the backend
       const orderData = {
         restaurant_id: restaurantId,
         order_type: 'takeaway',
@@ -476,8 +761,8 @@ export default function POSScreen({ navigation }: any) {
         customer_phone: customerPhone || null,
         items: orderItems,
         subtotal: subtotal,
-        discount_amount: 0.0,
-        delivery_charges: 0.0,
+        discount_amount: 0,
+        delivery_charges: 0,
         tax_amount: tax,
         total_amount: total,
         payment_method: null,
@@ -487,97 +772,84 @@ export default function POSScreen({ navigation }: any) {
       console.log('Creating Quick Serve order...', orderData);
       const response = await orderAPI.createOrder(orderData);
       
-      // Debug: Log the full response
-      console.log('Full API response:', response);
-      
-      // Extract order data from response
       const responseData = response?.data;
-      console.log('Response data:', responseData);
-      
-      // API returns: { success: true, order_id: '...', order_number: '...', total_amount: ... }
-      // Note: It's order_id, NOT id
       const orderId = responseData?.order_id || responseData?.id;
       const orderNum = responseData?.order_number;
       
-      console.log('Extracted order_id:', orderId);
-      console.log('Extracted order_number:', orderNum);
-
-      // Verify we have a valid order ID from the server
       if (!orderId) {
-        console.error('Invalid order response - no order_id found');
-        console.error('responseData:', responseData);
         throw new Error('Server did not return a valid order ID');
       }
 
       console.log('Order created successfully with ID:', orderId);
 
-      // Build the order object for PaymentScreen using SERVER data
+      // Create order object for Payment screen
       const orderForPayment: any = {
-        id: orderId,  // Use order_id from response
-        order_number: orderNum || `QS-${Date.now()}`,
+        id: orderId,
+        order_number: orderNum || orderNumber,
         restaurant_id: restaurantId,
-        order_type: responseData?.order_type || 'takeaway',
-        order_source: responseData?.order_source || 'pos',
-        status: responseData?.status || 'pending',
+        order_type: 'takeaway',
+        order_source: 'pos',
+        status: 'pending',
         table_number: null,
         table_id: null,
-        customer_name: responseData?.customer_name || customerName || null,
-        customer_phone: responseData?.customer_phone || customerPhone || null,
-        items: responseData?.items || orderItems.map((item, idx) => ({
+        customer_name: customerName || null,
+        customer_phone: customerPhone || null,
+        items: orderItems.map((item, idx) => ({
           ...item,
           id: `${orderId}-item-${idx}`,
         })),
-        subtotal: responseData?.subtotal || subtotal,
-        tax_amount: responseData?.tax_amount || tax,
-        discount_amount: responseData?.discount_amount || 0,
-        delivery_charges: responseData?.delivery_charges || 0,
-        total_amount: responseData?.total_amount || total,
-        payment_method: responseData?.payment_method || null,
-        payment_status: responseData?.payment_status || 'pending',
-        special_instructions: responseData?.special_instructions || null,
-        created_at: responseData?.created_at || new Date().toISOString(),
-        updated_at: responseData?.updated_at || new Date().toISOString(),
+        subtotal: subtotal,
+        tax_amount: tax,
+        discount_amount: 0,
+        delivery_charges: 0,
+        total_amount: total,
+        payment_method: null,
+        payment_status: 'pending',
+        special_instructions: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       };
 
       console.log('Order for payment:', orderForPayment);
 
-      showToast('Order created!', 'success');
-      
-      // Reset cart
+      // Reset cart and customer info
       setCart([]);
       setCustomerName('');
       setCustomerPhone('');
-      setSendingOrder(false);
       
-      // Navigate to Payment screen with the SERVER-created order
+      // Navigate to Payment screen
       navigation.navigate('Payment', { 
         orders: [orderForPayment], 
         restaurantId: restaurantId,
         tableId: null,
         activeSessionId: null,
+        isQuickServe: true,
+        customerName,
+        customerPhone,
+        restaurant: restaurantData,
       });
 
     } catch (error: any) {
       console.error('Create order error:', error);
       console.error('Error response:', error.response?.data);
-      setSendingOrder(false);
       
-      // Show error - DO NOT navigate to payment without valid order
       Alert.alert(
         'Order Failed',
         error.response?.data?.detail || error.message || 'Failed to create order. Please try again.',
         [{ text: 'OK' }]
       );
+    } finally {
+      setSendingOrder(false);
     }
   };
 
   const getMenuItemWidth = useCallback(() => {
-    const padding = isMobile ? spacing.sm * 2 : spacing.md * 2;
+    const pad = isMobile ? spacing.sm * 2 : spacing.md * 2;
     const gap = isMobile ? spacing.sm : spacing.md;
-    const availableWidth = screenWidth - padding;
-    const columns = isMobile ? 2 : isTablet ? 3 : 4;
-    return (availableWidth - (gap * (columns - 1))) / columns;
-  }, [screenWidth, isMobile, isTablet]);
+    const avail = isMobile ? screenWidth - pad : (screenWidth * (isTablet ? 0.6 : 0.67)) - pad;
+    const cols = isMobile ? 2 : isTablet ? 3 : isLargeScreen ? 4 : 3;
+    return (avail - gap * (cols - 1)) / cols;
+  }, [screenWidth, isMobile, isTablet, isLargeScreen]);
 
   const { subtotal, tax, total } = calculateTotals();
 
@@ -626,15 +898,15 @@ export default function POSScreen({ navigation }: any) {
         </TouchableOpacity>
         
         <TouchableOpacity
-          style={[styles.categoryButton, activeCategory === 'quick_serve' && styles.categoryButtonActiveOrange]}
+          style={[styles.categoryButton, activeCategory === 'quick_serve' && styles.categoryButtonActiveBlue]}
           onPress={() => handleCategoryChange('quick_serve')}
         >
-          <View style={[styles.categoryIcon, activeCategory === 'quick_serve' && styles.categoryIconActiveOrange]}>
-            <Ionicons name="flash" size={24} color={activeCategory === 'quick_serve' ? colors.white : '#F59E0B'} />
+          <View style={[styles.categoryIcon, activeCategory === 'quick_serve' && styles.categoryIconActiveBlue]}>
+            <Ionicons name="flash" size={24} color={activeCategory === 'quick_serve' ? colors.white : colors.blue} />
           </View>
-          <Text style={[styles.categoryText, activeCategory === 'quick_serve' && styles.categoryTextActiveOrange]}>Quick Serve</Text>
+          <Text style={[styles.categoryText, activeCategory === 'quick_serve' && styles.categoryTextActiveBlue]}>Quick Serve</Text>
           {cart.length > 0 && (
-            <View style={[styles.categoryBadge, { backgroundColor: '#F59E0B' }]}>
+            <View style={[styles.categoryBadge, { backgroundColor: colors.blue }]}>
               <Text style={styles.categoryBadgeText}>{cart.length}</Text>
             </View>
           )}
@@ -730,16 +1002,18 @@ export default function POSScreen({ navigation }: any) {
         </View>
       ) : (
         // ==================== QUICK SERVE ====================
-        <View style={styles.quickServeContainer}>
-          {/* Left: Cart Panel */}
-          <View style={styles.cartPanel}>
-            <View style={styles.cartHeader}>
-              <Text style={styles.cartTitle}>Quick Order</Text>
-              <Text style={styles.cartSubtitle}>#{orderNumber}</Text>
+        <View style={styles.content}>
+          {/* Left Panel - Cart & Customer Info */}
+          <View style={styles.leftPanel}>
+            <View style={styles.topBar}>
+              <View style={styles.topBarCenter}>
+                <Text style={styles.tableTitle}>Quick Serve</Text>
+                <Text style={styles.tableSubtitle}>{`Takeaway • Order #${orderNumber}`}</Text>
+              </View>
             </View>
 
             {/* Customer Info */}
-            <View style={styles.customerSection}>
+            <View style={styles.customerInfoSection}>
               <TextInput
                 style={styles.customerInput}
                 placeholder="Customer Name (Optional)"
@@ -757,109 +1031,99 @@ export default function POSScreen({ navigation }: any) {
               />
             </View>
 
-            {/* Cart Items */}
-            <ScrollView style={styles.cartItems}>
+            <ScrollView style={styles.orderItems} contentContainerStyle={styles.orderItemsContent}>
               {cart.length === 0 ? (
                 <View style={styles.emptyCart}>
                   <Ionicons name="cart-outline" size={48} color={colors.blackLight} />
-                  <Text style={styles.emptyCartText}>No items yet</Text>
+                  <Text style={styles.emptyCartText}>No items in order</Text>
                   <Text style={styles.emptyCartSubtext}>Tap menu items to add</Text>
                 </View>
               ) : (
-                cart.map((cartItem, index) => (
-                  <View key={index} style={styles.cartItem}>
-                    <View style={styles.cartItemInfo}>
-                      <Text style={styles.cartItemName}>{cartItem.item.name}</Text>
-                      <Text style={styles.cartItemPrice}>₹{(cartItem.price / cartItem.quantity).toFixed(0)} each</Text>
-                    </View>
-                    <View style={styles.cartItemActions}>
-                      <View style={styles.qtyControls}>
-                        <TouchableOpacity style={styles.qtyButton} onPress={() => updateCartQuantity(index, -1)}>
-                          <Ionicons name="remove" size={16} color={colors.black} />
-                        </TouchableOpacity>
-                        <Text style={styles.qtyText}>{cartItem.quantity}</Text>
-                        <TouchableOpacity style={styles.qtyButton} onPress={() => updateCartQuantity(index, 1)}>
-                          <Ionicons name="add" size={16} color={colors.black} />
-                        </TouchableOpacity>
+                <View>
+                  <Text style={styles.cartTitle}>Current Order</Text>
+                  {cart.map((cartItem, index) => (
+                    <View key={index} style={styles.orderItem}>
+                      <View style={styles.orderItemLeft}>
+                        <Text style={styles.orderItemName}>{cartItem.item.name}</Text>
                       </View>
-                      <Text style={styles.cartItemTotal}>₹{cartItem.price.toFixed(0)}</Text>
+                      <View style={styles.orderItemRight}>
+                        <View style={styles.cartItemControls}>
+                          <TouchableOpacity style={styles.qtyButton} onPress={() => updateCartQuantity(index, -1)}>
+                            <Ionicons name="remove" size={16} color={colors.black} />
+                          </TouchableOpacity>
+                          <Text style={styles.cartQty}>{cartItem.quantity}</Text>
+                          <TouchableOpacity style={styles.qtyButton} onPress={() => updateCartQuantity(index, 1)}>
+                            <Ionicons name="add" size={16} color={colors.black} />
+                          </TouchableOpacity>
+                        </View>
+                        <Text style={styles.orderItemPrice}>₹{cartItem.price.toFixed(0)}</Text>
+                      </View>
                     </View>
-                  </View>
-                ))
+                  ))}
+                </View>
               )}
             </ScrollView>
 
-            {/* Cart Summary */}
-            {cart.length > 0 && (
-              <View style={styles.cartSummary}>
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Subtotal</Text>
-                  <Text style={styles.summaryValue}>₹{subtotal.toFixed(2)}</Text>
-                </View>
-                <View style={styles.summaryRow}>
-                  <Text style={styles.summaryLabel}>Tax (18%)</Text>
-                  <Text style={styles.summaryValue}>₹{tax.toFixed(2)}</Text>
-                </View>
-                <View style={[styles.summaryRow, styles.totalRow]}>
-                  <Text style={styles.totalLabel}>Total</Text>
-                  <Text style={styles.totalValue}>₹{total.toFixed(2)}</Text>
-                </View>
-                <TouchableOpacity
-                  style={[styles.sendOrderButton, sendingOrder && styles.buttonDisabled]}
-                  onPress={handleSendQuickOrder}
+            {/* Bottom Actions - Only Checkout Button */}
+            <View style={styles.bottomActions}>
+              {cart.length > 0 && (
+                <TouchableOpacity 
+                  style={[styles.checkoutButton, sendingOrder && styles.buttonDisabled]} 
+                  onPress={handleCheckout} 
                   disabled={sendingOrder}
                 >
-                  <Ionicons name="send" size={20} color={colors.white} />
-                  <Text style={styles.sendOrderButtonText}>
-                    {sendingOrder ? 'Sending...' : `Send Order • ₹${total.toFixed(0)}`}
+                  <Ionicons name="card" size={20} color={colors.white} />
+                  <Text style={styles.checkoutButtonText}>
+                    {sendingOrder ? 'Creating Order...' : `Checkout ₹${total.toFixed(0)}`}
                   </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-
-          {/* Right: Menu Panel */}
-          <View style={styles.menuPanel}>
-            {/* Category Tabs */}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.menuCategoryTabs}>
-              {categories.map((category) => (
-                <TouchableOpacity
-                  key={category.id}
-                  style={[styles.menuCategoryTab, selectedMenuCategory === category.id && styles.menuCategoryTabActive]}
-                  onPress={() => setSelectedMenuCategory(category.id)}
-                >
-                  <Text style={[styles.menuCategoryTabText, selectedMenuCategory === category.id && styles.menuCategoryTabTextActive]}>
-                    {category.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-
-            {/* Search */}
-            <View style={styles.menuSearchContainer}>
-              <Ionicons name="search" size={20} color="#999" />
-              <TextInput
-                style={styles.menuSearchInput}
-                placeholder="Search menu..."
-                placeholderTextColor="#888"
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-              />
-              {searchQuery.length > 0 && (
-                <TouchableOpacity onPress={() => setSearchQuery('')}>
-                  <Ionicons name="close-circle" size={20} color="#999" />
                 </TouchableOpacity>
               )}
             </View>
+          </View>
 
-            {/* Menu Grid */}
-            <ScrollView style={styles.menuGridScroll} contentContainerStyle={styles.menuGrid}>
-              {filteredMenuItems.map((item) => (
-                <TouchableOpacity
-                  key={item.id}
-                  style={[styles.menuItemCard, { width: getMenuItemWidth() }]}
+          {/* Right Panel - Menu */}
+          <View style={styles.rightPanel}>
+            <View style={styles.categoryTabs}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.categoryTabsContent}>
+                {categories.map(cat => (
+                  <TouchableOpacity 
+                    key={cat.id} 
+                    style={[styles.categoryTab, selectedMenuCategory === cat.id && styles.categoryTabActive]} 
+                    onPress={() => setSelectedMenuCategory(cat.id)}
+                  >
+                    <Text style={[styles.categoryTabText, selectedMenuCategory === cat.id && styles.categoryTabTextActive]}>{cat.name}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            </View>
+            
+            <View style={styles.searchContainer}>
+              <Ionicons name="search" size={20} color="#999" />
+              <TextInput 
+                style={styles.searchInput} 
+                placeholder="Search menu..." 
+                placeholderTextColor="#888" 
+                value={searchQuery} 
+                onChangeText={setSearchQuery} 
+              />
+              {searchQuery.length > 0 && (
+                <TouchableOpacity onPress={() => setSearchQuery('')}>
+                  <Ionicons name="close-circle" size={20} color="#fff" />
+                </TouchableOpacity>
+              )}
+            </View>
+            
+            <ScrollView style={styles.menuScroll} contentContainerStyle={styles.menuGrid}>
+              {filteredMenuItems.length === 0 ? (
+                <View style={styles.emptyMenu}>
+                  <Ionicons name="restaurant-outline" size={48} color={colors.blackLight} />
+                  <Text style={styles.emptyMenuText}>No items found</Text>
+                </View>
+              ) : filteredMenuItems.map(item => (
+                <TouchableOpacity 
+                  key={item.id} 
+                  style={[styles.menuItemCard, { width: getMenuItemWidth() }]} 
                   onPress={() => addToCart(item)}
-                  activeOpacity={0.7}
                 >
                   {item.image_url ? (
                     <Image source={{ uri: item.image_url }} style={styles.menuItemImage} resizeMode="cover" />
@@ -873,13 +1137,13 @@ export default function POSScreen({ navigation }: any) {
                     <Text style={styles.menuItemPrice}>₹{item.base_price || item.variants?.[0]?.price || 0}</Text>
                   </View>
                   {item.type === 'veg' && (
-                    <View style={[styles.typeBadge, { borderColor: '#4CAF50' }]}>
-                      <View style={[styles.typeDot, { backgroundColor: '#4CAF50' }]} />
+                    <View style={[styles.typeBadge, styles.vegBadge]}>
+                      <View style={styles.vegDot} />
                     </View>
                   )}
                   {item.type === 'non_veg' && (
-                    <View style={[styles.typeBadge, { borderColor: '#F44336' }]}>
-                      <View style={[styles.typeDot, { backgroundColor: '#F44336' }]} />
+                    <View style={[styles.typeBadge, styles.nonVegBadge]}>
+                      <View style={styles.nonVegDot} />
                     </View>
                   )}
                 </TouchableOpacity>
@@ -1015,12 +1279,13 @@ const createStyles = (
   isTablet: boolean,
   isSmallMobile: boolean,
   gridConfig: { columns: number; cardWidth: number; cardHeight: number; padding: number; gap: number },
-  insets: { top: number; bottom: number; left: number; right: number }
+  insets: { top: number; bottom: number; left: number; right: number },
+  leftPanelWidth: string
 ) => {
   return StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: '#f8f9fa',
+      backgroundColor: '#1a1a1a',
     },
 
     // Toast
@@ -1080,9 +1345,9 @@ const createStyles = (
       borderColor: colors.blue,
       backgroundColor: colors.blue + '10',
     },
-    categoryButtonActiveOrange: {
-      borderColor: '#F59E0B',
-      backgroundColor: '#FEF3C7',
+    categoryButtonActiveBlue: {
+      borderColor: colors.blue,
+      backgroundColor: colors.blue + '10',
     },
     categoryIcon: {
       width: 44,
@@ -1095,8 +1360,8 @@ const createStyles = (
     categoryIconActive: {
       backgroundColor: colors.blue,
     },
-    categoryIconActiveOrange: {
-      backgroundColor: '#F59E0B',
+    categoryIconActiveBlue: {
+      backgroundColor: colors.blue,
     },
     categoryText: {
       fontSize: 16,
@@ -1106,8 +1371,8 @@ const createStyles = (
     categoryTextActive: {
       color: colors.blue,
     },
-    categoryTextActiveOrange: {
-      color: '#B45309',
+    categoryTextActiveBlue: {
+      color: colors.blue,
     },
     categoryBadge: {
       borderRadius: 12,
@@ -1123,9 +1388,10 @@ const createStyles = (
       color: colors.white,
     },
 
-    // ==================== DINE-IN STYLES ====================
+    // DINE-IN STYLES
     dineInContainer: {
       flex: 1,
+      backgroundColor: '#f8f9fa',
     },
     tableHeader: {
       backgroundColor: '#fff',
@@ -1251,160 +1517,149 @@ const createStyles = (
       marginTop: spacing.xs,
     },
 
-    // ==================== QUICK SERVE STYLES ====================
-    quickServeContainer: {
+    // QUICK SERVE STYLES
+    content: {
       flex: 1,
       flexDirection: isMobile ? 'column' : 'row',
     },
-    cartPanel: {
-      width: isMobile ? '100%' : 320,
-      backgroundColor: '#fff',
+    leftPanel: {
+      width: leftPanelWidth as any,
+      backgroundColor: '#f8f9fa',
       borderRightWidth: isMobile ? 0 : 1,
-      borderRightColor: '#e0e0e0',
-      height: isMobile ? '45%' : '100%',
+      borderBottomWidth: isMobile ? 1 : 0,
+      borderColor: '#e0e0e0',
+      height: isMobile ? '50%' : '100%',
+      ...(isMobile ? {} : { minWidth: 320, maxWidth: 420 }),
     },
-    cartHeader: {
-      padding: spacing.md,
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: spacing.md,
+      paddingVertical: spacing.sm,
       borderBottomWidth: 1,
       borderBottomColor: '#e0e0e0',
+      backgroundColor: '#fff',
     },
-    cartTitle: {
-      fontSize: 18,
+    topBarCenter: {
+      flex: 1,
+    },
+    tableTitle: {
+      fontSize: isMobile ? 18 : 20,
       fontWeight: '700',
       color: colors.black,
     },
-    cartSubtitle: {
-      fontSize: 12,
+    tableSubtitle: {
+      fontSize: isMobile ? 12 : 14,
       color: colors.blackLight,
+      marginTop: 2,
     },
-    customerSection: {
-      padding: spacing.sm,
-      backgroundColor: '#f8f9fa',
+    customerInfoSection: {
+      padding: spacing.md,
+      backgroundColor: '#fff',
+      borderBottomWidth: 1,
+      borderBottomColor: '#e0e0e0',
     },
     customerInput: {
-      backgroundColor: '#fff',
+      backgroundColor: '#f8f9fa',
       borderRadius: borderRadius.sm,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       fontSize: 14,
       color: colors.black,
-      marginBottom: spacing.xs,
+      marginBottom: spacing.sm,
       borderWidth: 1,
       borderColor: '#e0e0e0',
     },
-    cartItems: {
+    orderItems: {
       flex: 1,
-      padding: spacing.sm,
+    },
+    orderItemsContent: {
+      padding: spacing.md,
+      paddingBottom: spacing.xl,
     },
     emptyCart: {
       alignItems: 'center',
       justifyContent: 'center',
-      paddingVertical: spacing.xl,
+      paddingVertical: spacing.xl * 2,
     },
     emptyCartText: {
       fontSize: 16,
       fontWeight: '600',
       color: colors.blackLight,
-      marginTop: spacing.sm,
+      marginTop: spacing.md,
     },
     emptyCartSubtext: {
-      fontSize: 13,
+      fontSize: 14,
       color: colors.blackLight,
+      marginTop: spacing.xs,
     },
-    cartItem: {
+    cartTitle: {
+      fontSize: 16,
+      fontWeight: '700',
+      color: colors.black,
+      marginBottom: spacing.md,
+    },
+    orderItem: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       paddingVertical: spacing.sm,
       borderBottomWidth: 1,
-      borderBottomColor: '#f0f0f0',
+      borderBottomColor: '#f5f5f5',
     },
-    cartItemInfo: {
+    orderItemLeft: {
       flex: 1,
+      paddingRight: spacing.sm,
     },
-    cartItemName: {
+    orderItemName: {
       fontSize: 14,
       fontWeight: '600',
       color: colors.black,
     },
-    cartItemPrice: {
-      fontSize: 12,
-      color: colors.blackLight,
-    },
-    cartItemActions: {
+    orderItemRight: {
       alignItems: 'flex-end',
     },
-    qtyControls: {
+    orderItemPrice: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: colors.black,
+    },
+    cartItemControls: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: spacing.xs,
+      marginBottom: spacing.xs,
     },
     qtyButton: {
       width: 28,
       height: 28,
-      borderRadius: 14,
-      backgroundColor: '#f0f0f0',
       alignItems: 'center',
       justifyContent: 'center',
+      backgroundColor: '#f0f0f0',
+      borderRadius: borderRadius.sm,
     },
-    qtyText: {
+    cartQty: {
       fontSize: 14,
       fontWeight: '600',
-      minWidth: 20,
+      minWidth: 24,
       textAlign: 'center',
     },
-    cartItemTotal: {
-      fontSize: 14,
-      fontWeight: '700',
-      color: colors.black,
-      marginTop: 4,
-    },
-    cartSummary: {
-      padding: spacing.md,
-      borderTopWidth: 1,
-      borderTopColor: '#e0e0e0',
+    bottomActions: {
+      padding: spacing.sm,
+      gap: spacing.sm,
       backgroundColor: '#fff',
-    },
-    summaryRow: {
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginBottom: spacing.xs,
-    },
-    summaryLabel: {
-      fontSize: 14,
-      color: colors.blackLight,
-    },
-    summaryValue: {
-      fontSize: 14,
-      fontWeight: '600',
-      color: colors.black,
-    },
-    totalRow: {
-      marginTop: spacing.sm,
-      paddingTop: spacing.sm,
       borderTopWidth: 1,
       borderTopColor: '#e0e0e0',
     },
-    totalLabel: {
-      fontSize: 16,
-      fontWeight: '700',
-      color: colors.black,
-    },
-    totalValue: {
-      fontSize: 18,
-      fontWeight: '700',
-      color: '#10B981',
-    },
-    sendOrderButton: {
+    checkoutButton: {
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: '#F59E0B',
+      gap: spacing.sm,
       paddingVertical: spacing.md,
       borderRadius: borderRadius.md,
-      marginTop: spacing.md,
-      gap: spacing.sm,
+      backgroundColor: colors.blue,
     },
-    sendOrderButtonText: {
+    checkoutButtonText: {
       fontSize: 16,
       fontWeight: '700',
       color: colors.white,
@@ -1413,58 +1668,76 @@ const createStyles = (
       opacity: 0.6,
     },
 
-    // Menu Panel
-    menuPanel: {
+    // Right Panel - Menu
+    rightPanel: {
       flex: 1,
       backgroundColor: '#1a1a1a',
-      height: isMobile ? '55%' : '100%',
+      height: isMobile ? '50%' : '100%',
     },
-    menuCategoryTabs: {
+    categoryTabs: {
       backgroundColor: '#2a2a2a',
       borderBottomWidth: 1,
       borderBottomColor: '#333',
-      maxHeight: 50,
     },
-    menuCategoryTab: {
+    categoryTabsContent: {
+      paddingHorizontal: spacing.sm,
+    },
+    categoryTab: {
       paddingHorizontal: spacing.lg,
       paddingVertical: spacing.md,
       borderBottomWidth: 3,
       borderBottomColor: 'transparent',
     },
-    menuCategoryTabActive: {
-      borderBottomColor: '#F59E0B',
+    categoryTabActive: {
+      borderBottomColor: colors.blue,
     },
-    menuCategoryTabText: {
+    categoryTabText: {
       fontSize: 14,
       fontWeight: '600',
-      color: '#888',
+      color: colors.white,
     },
-    menuCategoryTabTextActive: {
-      color: '#F59E0B',
+    categoryTabTextActive: {
+      color: colors.blue,
     },
-    menuSearchContainer: {
+    searchContainer: {
       flexDirection: 'row',
       alignItems: 'center',
       backgroundColor: '#333',
-      margin: spacing.sm,
+      margin: spacing.md,
       paddingHorizontal: spacing.md,
       paddingVertical: spacing.sm,
       borderRadius: borderRadius.md,
       gap: spacing.sm,
+      borderWidth: 1,
+      borderColor: '#555',
     },
-    menuSearchInput: {
+    searchInput: {
       flex: 1,
       fontSize: 14,
       color: '#fff',
+      paddingVertical: Platform.OS === 'ios' ? spacing.xs : 0,
     },
-    menuGridScroll: {
+    menuScroll: {
       flex: 1,
     },
     menuGrid: {
       flexDirection: 'row',
       flexWrap: 'wrap',
-      padding: spacing.sm,
-      gap: spacing.sm,
+      padding: spacing.md,
+      gap: spacing.md,
+    },
+    emptyMenu: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: spacing.xl * 2,
+      width: '100%',
+    },
+    emptyMenuText: {
+      fontSize: 16,
+      fontWeight: '600',
+      color: colors.blackLight,
+      marginTop: spacing.md,
     },
     menuItemCard: {
       backgroundColor: '#2a2a2a',
@@ -1473,12 +1746,12 @@ const createStyles = (
     },
     menuItemImage: {
       width: '100%',
-      height: isMobile ? 80 : 100,
+      height: isMobile ? 100 : 120,
       backgroundColor: '#333',
     },
     menuItemImagePlaceholder: {
       width: '100%',
-      height: isMobile ? 80 : 100,
+      height: isMobile ? 100 : 120,
       backgroundColor: '#3a3a3a',
       alignItems: 'center',
       justifyContent: 'center',
@@ -1487,35 +1760,47 @@ const createStyles = (
       padding: spacing.sm,
     },
     menuItemName: {
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: '600',
       color: '#fff',
-      marginBottom: 2,
+      marginBottom: 4,
     },
     menuItemPrice: {
-      fontSize: 14,
+      fontSize: 15,
       fontWeight: '700',
-      color: '#F59E0B',
+      color: colors.blue,
     },
     typeBadge: {
       position: 'absolute',
       top: spacing.xs,
       right: spacing.xs,
-      width: 16,
-      height: 16,
-      borderRadius: 2,
+      width: 18,
+      height: 18,
+      borderRadius: 3,
       borderWidth: 1.5,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: '#2a2a2a',
     },
-    typeDot: {
-      width: 6,
-      height: 6,
-      borderRadius: 3,
+    vegBadge: {
+      borderColor: '#4CAF50',
+    },
+    nonVegBadge: {
+      borderColor: '#F44336',
+    },
+    vegDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: '#4CAF50',
+    },
+    nonVegDot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      backgroundColor: '#F44336',
     },
 
-    // ==================== MODAL STYLES ====================
+    // MODAL STYLES
     modalOverlay: {
       flex: 1,
       backgroundColor: 'rgba(0,0,0,0.5)',

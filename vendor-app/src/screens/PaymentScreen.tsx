@@ -83,7 +83,9 @@ interface PaymentScreenProps {
       tableId?: string;
       activeSessionId?: string;
       restaurantId: string;
-      // Restaurant details can be passed from navigation or will be fetched
+      isQuickServe?: boolean;
+      customerName?: string;
+      customerPhone?: string;
       restaurant?: RestaurantDetails;
     };
   };
@@ -108,7 +110,16 @@ const safeNumber = (value: any): number => {
 };
 
 export default function PaymentScreen({ route, navigation }: PaymentScreenProps) {
-  const { orders = [], tableId, activeSessionId, restaurantId, restaurant: passedRestaurant } = route.params || {};
+  const { 
+    orders = [], 
+    tableId, 
+    activeSessionId, 
+    restaurantId, 
+    isQuickServe = false,
+    customerName: passedCustomerName,
+    customerPhone: passedCustomerPhone,
+    restaurant: passedRestaurant 
+  } = route.params || {};
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   
@@ -141,6 +152,10 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
   // Restaurant details - fetched from backend
   const [restaurantData, setRestaurantData] = useState<RestaurantDetails | null>(passedRestaurant || null);
   const [loadingRestaurant, setLoadingRestaurant] = useState(!passedRestaurant);
+  
+  // Customer info from Quick Serve
+  const [customerName, setCustomerName] = useState(passedCustomerName || '');
+  const [customerPhone, setCustomerPhone] = useState(passedCustomerPhone || '');
 
   const discountInputRef = useRef<TextInput>(null);
   const gratuityInputRef = useRef<TextInput>(null);
@@ -148,8 +163,9 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
   // Debug: Log received orders
   useEffect(() => {
     console.log('PaymentScreen received orders:', orders);
+    console.log('PaymentScreen isQuickServe:', isQuickServe);
     console.log('PaymentScreen restaurantId:', restaurantId);
-  }, [orders, restaurantId]);
+  }, [orders, isQuickServe, restaurantId]);
 
   // Fetch restaurant details from backend
   useEffect(() => {
@@ -303,8 +319,18 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
           console.log('Completing order:', order.id, order.order_number);
           await orderAPI.updateOrderStatus(order.id, 'completed');
           successCount++;
-        } catch (error) {
+        } catch (error: any) {
           console.error('Failed to complete order:', order.id, error);
+          // If error is 422, try to mark as paid instead
+          if (error.response?.status === 422) {
+            console.log('Trying to update payment status instead...');
+            try {
+              await orderAPI.updateOrderStatus(order.id, 'completed');
+              successCount++;
+            } catch (e) {
+              console.error('Failed to update payment status:', e);
+            }
+          }
         }
       }
       
@@ -409,6 +435,7 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
 
   // Get order type for display - format nicely based on backend order_type field
   const getOrderTypeDisplay = () => {
+    if (isQuickServe) return 'Takeaway';
     // order_type from backend: 'dine_in', 'takeaway', 'delivery'
     const orderType = orders[0]?.order_type || 'dine_in';
     const typeMap: { [key: string]: string } = {
@@ -431,6 +458,7 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
 
   // Get order source display
   const getOrderSourceDisplay = () => {
+    if (isQuickServe) return 'POS';
     // order_source from backend: 'pos', 'online', 'swiggy', 'zomato', etc.
     const source = orders[0]?.order_source || 'pos';
     const sourceMap: { [key: string]: string } = {
@@ -517,7 +545,7 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
     
     // Get table number - STRICT sanitization
     var tableNum = '';
-    if (orders[0]?.table_number) {
+    if (orders[0]?.table_number && !isQuickServe) {
       var rawTableNum = String(orders[0].table_number);
       for (var j = 0; j < rawTableNum.length && j < 10; j++) {
         var tcode = rawTableNum.charCodeAt(j);
@@ -628,9 +656,16 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
     html += 'Order ' + orderNum;
     html += '</div>';
     
-    if (tableNum && tableNum.length > 0) {
+    if (tableNum && tableNum.length > 0 && !isQuickServe) {
       html += '<div class="orderinfo">';
       html += 'Table ' + tableNum;
+      html += '</div>';
+    }
+    
+    // Customer info for Quick Serve
+    if (isQuickServe && customerName) {
+      html += '<div class="orderinfo">';
+      html += 'Customer: ' + truncate(customerName, 20);
       html += '</div>';
     }
     
@@ -664,6 +699,11 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
     html += '<table class="totals">';
     html += '<tr><td>Paid by</td><td align="right">' + toASCII(paymentMethod).toUpperCase() + '</td></tr>';
     html += '</table>';
+    if (paymentMethod === 'cash' && change > 0) {
+      html += '<table class="totals">';
+      html += '<tr><td>Change</td><td align="right">' + formatPrice(change) + '</td></tr>';
+      html += '</table>';
+    }
     html += '<div class="line2"></div>';
     
     // Footer
@@ -737,9 +777,17 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
           Order {orders[0]?.order_number || 'N/A'}›
         </Text>
         <Text style={styles.orderBannerSubtitle}>
-          {orders[0]?.order_type?.replace('_', ' ') || 'Order'}
+          {isQuickServe ? 'Takeaway' : orders[0]?.order_type?.replace('_', ' ') || 'Order'}
         </Text>
       </View>
+
+      {/* Customer info for Quick Serve */}
+      {isQuickServe && (customerName || customerPhone) && (
+        <View style={styles.customerInfoSection}>
+          {customerName && <Text style={styles.customerInfoText}>Customer: {customerName}</Text>}
+          {customerPhone && <Text style={styles.customerInfoText}>Phone: {customerPhone}</Text>}
+        </View>
+      )}
 
       {/* Order Items */}
       <ScrollView style={styles.orderItemsList} showsVerticalScrollIndicator={false}>
@@ -1064,10 +1112,16 @@ export default function PaymentScreen({ route, navigation }: PaymentScreenProps)
               <Text style={styles.receiptDetailLabel}>Order #</Text>
               <Text style={styles.receiptDetailValue}>{orders[0]?.order_number || 'N/A'}</Text>
             </View>
-            {orders[0]?.table_number && (
+            {!isQuickServe && orders[0]?.table_number && (
               <View style={styles.receiptDetailRow}>
                 <Text style={styles.receiptDetailLabel}>Table</Text>
                 <Text style={styles.receiptDetailValue}>{orders[0].table_number}</Text>
+              </View>
+            )}
+            {isQuickServe && customerName && (
+              <View style={styles.receiptDetailRow}>
+                <Text style={styles.receiptDetailLabel}>Customer</Text>
+                <Text style={styles.receiptDetailValue}>{customerName}</Text>
               </View>
             )}
             <View style={styles.receiptDetailRow}>
@@ -1234,6 +1288,18 @@ const createStyles = (
       fontSize: fontSizes.itemName - 2,
       color: 'rgba(255,255,255,0.8)',
       marginTop: 2,
+    },
+    customerInfoSection: {
+      paddingHorizontal: sp.panelPadding,
+      paddingVertical: sp.itemPadding,
+      backgroundColor: THEME.cardLight,
+      borderBottomWidth: 1,
+      borderBottomColor: THEME.border,
+    },
+    customerInfoText: {
+      fontSize: fontSizes.itemName - 1,
+      color: THEME.text,
+      marginBottom: 2,
     },
     orderItemsList: {
       flex: 1,
