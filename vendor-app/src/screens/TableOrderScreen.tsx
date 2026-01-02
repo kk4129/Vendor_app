@@ -1,12 +1,19 @@
 /**
- * Table Order Screen - With Kitchen Receipt Printing (Matching POSScreen Format)
+ * Table Order Screen - With Session Isolation Fix
+ * 
+ * UPDATED VERSION - Fixes session data bleeding between tables
+ * 
+ * KEY CHANGES:
+ * 1. Accepts isNewSession flag from route params
+ * 2. Filters orders by session_id to prevent cross-contamination
+ * 3. Clears existing orders when isNewSession is true
+ * 4. Properly manages session state
  * 
  * FEATURES:
  * - Auto-prints kitchen receipt when sending orders
- * - Exact same receipt format as POSScreen
- * - Simple black and white thermal printer format
- * - Shows table number prominently
+ * - Session isolation - each table has its own session
  * - Per-item status display with color coding
+ * - Prevents Table P2 from showing Table P1's data
  */
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
@@ -88,13 +95,13 @@ const ITEM_STATUS_CONFIG: Record<string, { color: string; bgColor: string; label
 
 const getItemStatusInfo = (status: string) => ITEM_STATUS_CONFIG[status] || ITEM_STATUS_CONFIG['pending'];
 
-// ============== KITCHEN RECEIPT GENERATOR - EXACT MATCH WITH POSSCREEN ==============
+// ============== KITCHEN RECEIPT GENERATOR ==============
 const generateKitchenReceipt = (
   orderData: any,
   restaurantData: RestaurantDetails | null,
   isQuickServe: boolean = false
 ): string => {
-  // Strict ASCII sanitizer - only allows printable ASCII characters (32-126)
+  // Strict ASCII sanitizer
   const toASCII = (text: any): string => {
     if (text === null || text === undefined) return '';
     const str = String(text);
@@ -108,7 +115,6 @@ const generateKitchenReceipt = (
     return result;
   };
 
-  // Truncate text to max length
   const truncate = (text: any, maxLen: number): string => {
     const clean = toASCII(text);
     if (clean.length > maxLen) {
@@ -117,7 +123,6 @@ const generateKitchenReceipt = (
     return clean;
   };
 
-  // Format date - ULTRA SAFE, no locale functions, pure ASCII
   const getDateTime = (): string => {
     const now = new Date();
     const day = now.getDate();
@@ -130,7 +135,6 @@ const generateKitchenReceipt = (
     const monthStr = month < 10 ? '0' + month : '' + month;
     const yearStr = year < 10 ? '0' + year : '' + year;
     
-    // 12-hour format
     const ampm = hours >= 12 ? 'PM' : 'AM';
     let hour12 = hours % 12;
     if (hour12 === 0) hour12 = 12;
@@ -140,10 +144,8 @@ const generateKitchenReceipt = (
     return dayStr + '-' + monthStr + '-' + yearStr + ' ' + hourStr + ':' + minStr + ' ' + ampm;
   };
 
-  // Get order number
   const orderNum = truncate(orderData.order_number || 'NEW', 25);
   
-  // Get table number or customer info
   let serviceInfo = '';
   if (isQuickServe) {
     serviceInfo = 'TAKEAWAY';
@@ -156,19 +158,16 @@ const generateKitchenReceipt = (
     serviceInfo = 'DINE-IN';
   }
 
-  // Build items HTML
   let itemsHTML = '';
   if (orderData.items && Array.isArray(orderData.items)) {
     orderData.items.forEach((item: any) => {
       const safeName = truncate(item.item_name || item.name || 'Item', 28);
       const qty = parseInt(String(item.quantity)) || 1;
       
-      // Create item row with quantity prominently displayed
       itemsHTML += '<tr>';
       itemsHTML += '<td style="font-size:14pt;font-weight:bold;padding:3mm 0">';
       itemsHTML += qty + 'x ' + safeName;
       
-      // Add customizations if any
       if (item.customizations && item.customizations.length > 0) {
         itemsHTML += '<br><span style="font-size:10pt;font-weight:normal;margin-left:10mm">';
         itemsHTML += truncate(item.customizations.join(', '), 30);
@@ -177,13 +176,10 @@ const generateKitchenReceipt = (
       
       itemsHTML += '</td>';
       itemsHTML += '</tr>';
-      
-      // Add separator line between items
       itemsHTML += '<tr><td><div style="border-bottom:1px dashed #999;margin:2mm 0"></div></td></tr>';
     });
   }
 
-  // Build the HTML - Kitchen-specific format (EXACT MATCH WITH POSSCREEN)
   let html = '';
   html += '<!DOCTYPE html>';
   html += '<html>';
@@ -205,51 +201,34 @@ const generateKitchenReceipt = (
   html += '.items-header{font-size:12pt;font-weight:bold;text-align:center;margin:2mm 0}';
   html += '.footer{text-align:center;font-size:10pt;margin-top:3mm}';
   html += '.cut{text-align:center;font-size:9pt;margin-top:4mm}';
-  html += '.fire-icon{font-size:18pt;margin:0 2mm}';
   html += '</style>';
   html += '</head>';
   html += '<body>';
   
-  // Kitchen header
   html += '<div class="header">*** KITCHEN ORDER ***</div>';
   
-  // Order type badge
   if (isQuickServe) {
     html += '<div class="order-type">TAKEAWAY ORDER</div>';
   } else {
     html += '<div class="order-type">DINE-IN ORDER</div>';
   }
   
-  // Order number
   html += '<div class="order-info">ORDER #' + orderNum + '</div>';
-  
-  // Service info (Table or Customer)
   html += '<div class="service-info">' + serviceInfo + '</div>';
-  
-  // Date/time
   html += '<div class="datetime">' + getDateTime() + '</div>';
-  
   html += '<div class="line"></div>';
-  
-  // Items header
   html += '<div class="items-header">--- PREPARE ---</div>';
-  
-  // Items table
   html += '<table>' + itemsHTML + '</table>';
-  
   html += '<div class="line"></div>';
   
-  // Item count
   const itemCount = orderData.items ? orderData.items.length : 0;
   html += '<div class="footer">';
   html += '<strong>Total Items: ' + itemCount + '</strong><br>';
   html += '<span style="font-size:14pt">FIRE ORDER!</span>';
   html += '</div>';
   
-  // Cut line
   html += '<div class="cut">--------------------------------</div>';
   
-  // Optionally add a second copy for kitchen display (only for dine-in)
   if (!isQuickServe) {
     html += '<div style="page-break-before:always"></div>';
     html += '<div class="header">*** KITCHEN COPY ***</div>';
@@ -265,7 +244,6 @@ const generateKitchenReceipt = (
   return html;
 };
 
-// Function to print kitchen receipt - EXACT MATCH WITH POSSCREEN
 const printKitchenReceipt = (
   orderData: any,
   restaurantData: RestaurantDetails | null,
@@ -280,10 +258,8 @@ const printKitchenReceipt = (
         printWindow.document.write(receiptHTML);
         printWindow.document.close();
         
-        // Auto-print after a short delay
         setTimeout(() => {
           printWindow.print();
-          // Close window after print dialog
           setTimeout(() => {
             printWindow.close();
             resolve();
@@ -301,7 +277,15 @@ const printKitchenReceipt = (
 };
 
 export default function TableOrderScreen({ route, navigation }: any) {
-  const { tableId, table } = route.params;
+  // ==================== EXTRACT ROUTE PARAMS WITH SESSION INFO ====================
+  const { 
+    tableId, 
+    table,
+    sessionId: routeSessionId,
+    guestCount: routeGuestCount,
+    isNewSession = false  // CRITICAL: Determines if this is a new or existing session
+  } = route.params;
+  
   const { width: screenWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   
@@ -320,7 +304,9 @@ export default function TableOrderScreen({ route, navigation }: any) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showClearTableModal, setShowClearTableModal] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  
+  // ==================== SESSION STATE MANAGEMENT ====================
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(routeSessionId || null);
   
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
@@ -329,16 +315,124 @@ export default function TableOrderScreen({ route, navigation }: any) {
 
   const styles = useMemo(() => createStyles(screenWidth, isMobile, isTablet, isLargeScreen), [screenWidth, isMobile, isTablet, isLargeScreen]);
 
-  useEffect(() => { loadData(); }, []);
+  const showToast = useCallback((msg: string, type: ToastType = 'success') => {
+    setToastMessage(msg); 
+    setToastType(type); 
+    setToastVisible(true);
+    Animated.spring(toastAnim, { toValue: insets.top + 10, useNativeDriver: true }).start();
+    setTimeout(() => {
+      Animated.timing(toastAnim, { toValue: -100, duration: 300, useNativeDriver: true }).start(() => setToastVisible(false));
+    }, 2500);
+  }, [insets.top, toastAnim]);
+
+  const hideToast = useCallback(() => {
+    Animated.timing(toastAnim, { toValue: -100, duration: 300, useNativeDriver: true }).start(() => setToastVisible(false));
+  }, [toastAnim]);
+
+  // Load initial data on component mount
+  useEffect(() => { 
+    console.log('TableOrderScreen mounted - loading initial data');
+    loadData(); 
+  }, []);
+  
+  // Refresh data when restaurant ID changes
+  useEffect(() => {
+    if (restaurantId) {
+      console.log('Restaurant ID changed - refreshing menu and orders');
+      // Reload menu items when restaurant ID is available
+      Promise.all([
+        menuAPI.getCategories(restaurantId),
+        menuAPI.getMenuItems(restaurantId)
+      ]).then(([catRes, itemRes]) => {
+        setCategories(catRes.data || []);
+        setMenuItems(itemRes.data || []);
+        console.log(`Loaded ${itemRes.data?.length || 0} menu items`);
+      }).catch(console.error);
+    }
+  }, [restaurantId]);
+  
   useEffect(() => { const u = navigation.addListener('beforeRemove', blurActiveElementOnWeb); return u; }, [navigation]);
   useEffect(() => { const u = navigation.addListener('blur', blurActiveElementOnWeb); return u; }, [navigation]);
 
-  useFocusEffect(useCallback(() => {
-    if (restaurantId) {
-      loadExistingOrders(restaurantId);
-      if (tableId) tableAPI.getTable(tableId).then(r => setTableData(r.data)).catch(console.error);
+  // ==================== FIXED: Focus effect always reloads data ====================
+  useFocusEffect(
+    useCallback(() => {
+      // Always reload data when screen comes into focus
+      console.log('TableOrderScreen focused - reloading data');
+      
+      // Reload table data
+      if (tableId) {
+        tableAPI.getTable(tableId)
+          .then(r => {
+            setTableData(r.data);
+            console.log('Table data refreshed:', r.data);
+          })
+          .catch(console.error);
+      }
+      
+      // Reload orders and menu items
+      if (restaurantId) {
+        // Reload menu categories and items
+        Promise.all([
+          menuAPI.getCategories(restaurantId),
+          menuAPI.getMenuItems(restaurantId)
+        ]).then(([catRes, itemRes]) => {
+          setCategories(catRes.data || []);
+          setMenuItems(itemRes.data || []);
+          if (catRes.data?.length > 0 && !selectedCategory) {
+            setSelectedCategory(catRes.data[0].id);
+          }
+          console.log('Menu data refreshed');
+        }).catch(console.error);
+        
+        // Reload existing orders (unless it's a new session)
+        if (!isNewSession) {
+          loadExistingOrders(restaurantId);
+        }
+      }
+      
+      return () => {
+        // Cleanup if needed
+      };
+    }, [restaurantId, tableId, isNewSession, selectedCategory])
+  );
+
+  // Manual refresh function
+  const refreshData = useCallback(async () => {
+    console.log('Manual refresh triggered');
+    try {
+      setLoading(true);
+      
+      // Refresh table data
+      if (tableId) {
+        const tableRes = await tableAPI.getTable(tableId);
+        setTableData(tableRes.data);
+      }
+      
+      // Refresh restaurant and menu data
+      if (restaurantId) {
+        const [catRes, itemRes] = await Promise.all([
+          menuAPI.getCategories(restaurantId),
+          menuAPI.getMenuItems(restaurantId)
+        ]);
+        
+        setCategories(catRes.data || []);
+        setMenuItems(itemRes.data || []);
+        
+        // Refresh orders unless it's a new session
+        if (!isNewSession) {
+          await loadExistingOrders(restaurantId);
+        }
+        
+        showToast('Data refreshed', 'success');
+      }
+    } catch (error) {
+      console.error('Refresh error:', error);
+      showToast('Failed to refresh', 'error');
+    } finally {
+      setLoading(false);
     }
-  }, [restaurantId, tableId]));
+  }, [tableId, restaurantId, isNewSession, showToast]);
 
   const loadData = async () => {
     try {
@@ -348,7 +442,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
         const rest = restaurantRes.data[0];
         setRestaurantId(rest.id);
         
-        // Store restaurant data for receipt printing
         setRestaurantData({
           id: rest.id,
           name: rest.name || 'Restaurant',
@@ -362,87 +455,136 @@ export default function TableOrderScreen({ route, navigation }: any) {
         });
         
         let loadedTable = table || null;
-        if (tableId) { const t = await tableAPI.getTable(tableId); loadedTable = t.data; setTableData(loadedTable); }
-        const [catRes, itemRes] = await Promise.all([menuAPI.getCategories(rest.id), menuAPI.getMenuItems(rest.id)]);
+        if (tableId) { 
+          const t = await tableAPI.getTable(tableId); 
+          loadedTable = t.data; 
+          setTableData(loadedTable); 
+        }
+        
+        const [catRes, itemRes] = await Promise.all([
+          menuAPI.getCategories(rest.id), 
+          menuAPI.getMenuItems(rest.id)
+        ]);
+        
         setCategories(catRes.data || []);
         setMenuItems(itemRes.data || []);
         if (catRes.data?.length > 0) setSelectedCategory(catRes.data[0].id);
-        if (tableId && loadedTable?.status === 'occupied') {
+        
+        // ==================== FIXED: Handle new sessions ====================
+        if (isNewSession && routeSessionId) {
+          // New session - set the session ID and clear orders
+          console.log('Starting fresh session:', routeSessionId);
+          setActiveSessionId(routeSessionId);
+          setExistingOrders([]); // CRITICAL: Clear any existing orders for new session
+        } else if (tableId && loadedTable?.status === 'occupied' && !isNewSession) {
+          // Existing session - load orders
           await loadExistingOrders(rest.id);
           await loadActiveSession(rest.id);
         }
       }
-    } catch (e) { console.error(e); Alert.alert('Error', 'Failed to load'); }
-    finally { setLoading(false); }
+    } catch (e) { 
+      console.error(e); 
+      Alert.alert('Error', 'Failed to load'); 
+    } finally { 
+      setLoading(false); 
+    }
   };
 
+  // ==================== FIXED: Filter orders by session ====================
   const loadExistingOrders = async (restId: string) => {
+    // Skip loading if this is a new session
+    if (isNewSession) {
+      console.log('New session - skipping order load');
+      setExistingOrders([]);
+      return;
+    }
+    
     try {
       const res = await orderAPI.getRestaurantOrders(restId);
       const tableNum = tableData?.number?.replace(/[^0-9]/g, '');
-      const filtered = (res.data || [])
-        .filter((o: Order) => o.order_type === 'dine_in' && o.table_number?.replace(/[^0-9]/g, '') === tableNum)
-        .filter((o: Order) => !['completed', 'cancelled'].includes(o.status))
-        .map((o: Order) => ({
-          ...o,
-          items: (o.items || []).map((item: any, idx: number) => ({
-            ...item, 
-            id: item.id || `${o.id}-item-${idx}`, 
-            status: item.status || 'pending'
-          }))
-        }));
+      let filtered = (res.data || [])
+        .filter((o: Order) => o.order_type === 'dine_in')
+        .filter((o: Order) => o.table_number?.replace(/[^0-9]/g, '') === tableNum)
+        .filter((o: Order) => !['completed', 'cancelled'].includes(o.status));
       
-      // Log item IDs for debugging
-      if (filtered.length > 0) {
-        console.log('Loaded orders with items:', filtered.map((o: any) => ({
-          orderId: o.id,
-          items: o.items?.map((it: any) => ({ id: it.id, name: it.item_name, status: it.status }))
-        })));
+      // ==================== CRITICAL: Filter by session ID ====================
+      if (activeSessionId || routeSessionId) {
+        const sessionToUse = activeSessionId || routeSessionId;
+        console.log('Filtering orders by session:', sessionToUse);
+        filtered = filtered.filter((o: Order) => o.session_id === sessionToUse);
       }
       
+      filtered = filtered.map((o: Order) => ({
+        ...o,
+        items: (o.items || []).map((item: any, idx: number) => ({
+          ...item, 
+          id: item.id || `${o.id}-item-${idx}`, 
+          status: item.status || 'pending'
+        }))
+      }));
+      
+      console.log(`Loaded ${filtered.length} orders for session ${activeSessionId || routeSessionId}`);
       setExistingOrders(filtered);
-    } catch (e) { console.error(e); }
+    } catch (e) { 
+      console.error('Load orders error:', e); 
+    }
   };
 
   const loadActiveSession = async (restId: string) => {
     try {
       const res = await tableAPI.getActiveSessions(restId);
       const session = (res.data || []).find((s: any) => s.table_id === tableId);
-      if (session) setActiveSessionId(session.id);
-    } catch (e) { console.error(e); }
+      if (session) {
+        console.log('Found active session:', session.id);
+        setActiveSessionId(session.id);
+      }
+    } catch (e) { 
+      console.error('Load session error:', e); 
+    }
   };
 
-  const showToast = useCallback((msg: string, type: ToastType = 'success') => {
-    setToastMessage(msg); setToastType(type); setToastVisible(true);
-    Animated.spring(toastAnim, { toValue: insets.top + 10, useNativeDriver: true }).start();
-    setTimeout(hideToast, 2500);
-  }, [insets.top]);
 
-  const hideToast = useCallback(() => {
-    Animated.timing(toastAnim, { toValue: -100, duration: 300, useNativeDriver: true }).start(() => setToastVisible(false));
-  }, []);
 
   const getToastStyle = () => {
-    const m: Record<string, any> = { success: { bg: '#4CAF50', icon: 'checkmark-circle' }, error: { bg: '#F44336', icon: 'close-circle' }, warning: { bg: '#FF9800', icon: 'warning' } };
+    const m: Record<string, any> = { 
+      success: { bg: '#4CAF50', icon: 'checkmark-circle' }, 
+      error: { bg: '#F44336', icon: 'close-circle' }, 
+      warning: { bg: '#FF9800', icon: 'warning' } 
+    };
     return { backgroundColor: m[toastType]?.bg || '#4CAF50', icon: m[toastType]?.icon || 'checkmark-circle' };
   };
 
-  const filteredItems = useMemo(() => menuItems.filter(i => (!selectedCategory || i.category_id === selectedCategory) && (!searchQuery || i.name.toLowerCase().includes(searchQuery.toLowerCase())) && i.is_available), [menuItems, selectedCategory, searchQuery]);
+  const filteredItems = useMemo(() => 
+    menuItems.filter(i => 
+      (!selectedCategory || i.category_id === selectedCategory) && 
+      (!searchQuery || i.name.toLowerCase().includes(searchQuery.toLowerCase()))
+      // Removed is_available filter - show all items including out of stock
+    ), [menuItems, selectedCategory, searchQuery]
+  );
 
   const addToCart = useCallback((item: MenuItem) => {
+    // Check if item is available
+    if (!item.is_available) {
+      showToast('This item is currently out of stock', 'warning');
+      return;
+    }
+    
     setCart(prev => {
       const existing = prev.find(c => c.item.id === item.id);
       const price = item.base_price || item.variants?.[0]?.price || 0;
       if (existing) return prev.map(c => c.item.id === item.id ? { ...c, quantity: c.quantity + 1, price: c.price + price } : c);
       return [...prev, { item, quantity: 1, price }];
     });
-  }, []);
+  }, [showToast]);
 
   const updateQuantity = useCallback((idx: number, delta: number) => {
     setCart(prev => {
       const newCart = [...prev];
       newCart[idx].quantity = Math.max(0, newCart[idx].quantity + delta);
-      if (newCart[idx].quantity === 0) { newCart.splice(idx, 1); return newCart; }
+      if (newCart[idx].quantity === 0) { 
+        newCart.splice(idx, 1); 
+        return newCart; 
+      }
       const item = newCart[idx].item;
       newCart[idx].price = (item.base_price || item.variants?.[0]?.price || 0) * newCart[idx].quantity;
       return newCart;
@@ -454,39 +596,51 @@ export default function TableOrderScreen({ route, navigation }: any) {
       const sub = cart.reduce((s, i) => s + i.price, 0); 
       return sub * 1.18; 
     }
-    // Only count non-cancelled orders with non-cancelled items
     return existingOrders
       .filter(o => o.status !== 'cancelled')
       .reduce((s, o) => {
-        // Calculate total from non-cancelled items only
         const itemsTotal = (o.items || [])
           .filter((item: any) => item.status !== 'cancelled')
           .reduce((itemSum: number, item: any) => itemSum + (item.total_price || 0), 0);
-        // Use items total with tax, or fall back to order total if items calc fails
         return s + (itemsTotal > 0 ? itemsTotal * 1.18 : o.total_amount);
       }, 0);
   }, [cart, existingOrders]);
 
+  // ==================== FIXED: Include session_id when sending orders ====================
   const handleSend = async () => {
-    if (!cart.length) { Alert.alert('Empty Cart', 'Add items'); return; }
-    if (!restaurantId || !tableData) { showToast('Missing info', 'error'); return; }
+    if (!cart.length) { 
+      Alert.alert('Empty Cart', 'Add items'); 
+      return; 
+    }
+    if (!restaurantId || !tableData) { 
+      showToast('Missing info', 'error'); 
+      return; 
+    }
+    
     try {
       setLoading(true);
       
-      // Check for existing orders to determine if this is additional items
       const isAdditionalItems = existingOrders.length > 0;
       
-      if (!activeSessionId) {
-        await loadActiveSession(restaurantId);
-        if (!activeSessionId) {
-          const sRes = await tableAPI.startSession({ table_id: tableId, guest_count: tableData.current_guests || 2 });
-          setActiveSessionId(sRes.data.id);
-        }
+      // Get or create session
+      let currentSessionId = activeSessionId;
+      
+      // If this was a new session from navigation, use that session ID
+      if (isNewSession && routeSessionId) {
+        currentSessionId = routeSessionId;
+      }
+      
+      // If still no session, create one
+      if (!currentSessionId) {
+        const sRes = await tableAPI.startSession({ 
+          table_id: tableId, 
+          guest_count: routeGuestCount || tableData.current_guests || 2 
+        });
+        currentSessionId = sRes.data.id || sRes.data.session_id;
+        setActiveSessionId(currentSessionId);
       }
       
       const sub = cart.reduce((s, i) => s + i.price, 0);
-      
-      // Generate a temporary order number for the kitchen receipt
       const timestamp = Date.now().toString().slice(-6);
       const orderNumber = `DI-${timestamp}`;
       
@@ -497,7 +651,7 @@ export default function TableOrderScreen({ route, navigation }: any) {
         items: cart.map(c => ({
           menu_item_id: c.item.id,
           item_name: c.item.name,
-          name: c.item.name, // Include both for compatibility
+          name: c.item.name,
           quantity: c.quantity,
           unit_price: c.price / c.quantity,
           total_price: c.price,
@@ -507,23 +661,23 @@ export default function TableOrderScreen({ route, navigation }: any) {
         order_type: 'dine_in',
       };
 
-      // Print kitchen receipt BEFORE creating order (using POSSCREEN format)
+      // Print kitchen receipt
       try {
-        console.log('Printing kitchen receipt for table order...');
-        await printKitchenReceipt(kitchenOrderData, restaurantData, false); // false = not quick serve
+        console.log('Printing kitchen receipt...');
+        await printKitchenReceipt(kitchenOrderData, restaurantData, false);
         showToast('Kitchen order sent to printer', 'success');
       } catch (printError) {
         console.error('Failed to print kitchen receipt:', printError);
-        // Continue even if printing fails
       }
 
-      // Create the order in the backend
+      // ==================== CRITICAL: Include session_id in order ====================
       const orderData = {
         restaurant_id: restaurantId, 
         order_type: 'dine_in', 
-        order_source: 'pos', 
+        order_source: 'pos',
         table_id: tableId, 
         table_number: tableData.number,
+        session_id: currentSessionId,  // CRITICAL: Include session ID
         items: cart.map(c => ({ 
           menu_item_id: c.item.id, 
           item_name: c.item.name, 
@@ -538,22 +692,41 @@ export default function TableOrderScreen({ route, navigation }: any) {
         total_amount: sub * 1.18
       };
       
+      console.log('Creating order with session:', currentSessionId);
       await orderAPI.createOrder(orderData);
+      
+      // Reload orders and clear cart
       await loadExistingOrders(restaurantId);
-      if (tableId) { const t = await tableAPI.getTable(tableId); setTableData(t.data); }
+      if (tableId) { 
+        const t = await tableAPI.getTable(tableId); 
+        setTableData(t.data); 
+      }
       showToast(isAdditionalItems ? 'Additional items sent!' : 'Order sent!', 'success');
       setCart([]);
+      
     } catch (e: any) { 
+      console.error('Send order error:', e);
       showToast(e.response?.data?.detail || 'Failed', 'error'); 
+    } finally { 
+      setLoading(false); 
     }
-    finally { setLoading(false); }
   };
 
   const handleCheckout = () => {
-    Keyboard.dismiss(); blurActiveElementOnWeb();
-    if (!existingOrders.length) { Alert.alert('No Orders'); return; }
+    Keyboard.dismiss(); 
+    blurActiveElementOnWeb();
+    
+    if (!existingOrders.length) { 
+      Alert.alert('No Orders'); 
+      return; 
+    }
+    
     const unpaid = existingOrders.filter(o => o.payment_status !== 'paid' && o.status !== 'cancelled');
-    if (!unpaid.length) { Alert.alert('All Paid'); return; }
+    if (!unpaid.length) { 
+      Alert.alert('All Paid'); 
+      return; 
+    }
+    
     const nav = () => navigation.navigate('Payment', { 
       orders: unpaid, 
       tableId, 
@@ -561,15 +734,18 @@ export default function TableOrderScreen({ route, navigation }: any) {
       restaurantId,
       restaurant: restaurantData 
     });
+    
     Platform.OS === 'web' ? requestAnimationFrame(() => setTimeout(nav, 0)) : nav();
   };
 
   const handleClearTable = async () => {
     try {
       setLoading(true);
-      if (!tableId) { showToast('No table ID', 'error'); return; }
+      if (!tableId) { 
+        showToast('No table ID', 'error'); 
+        return; 
+      }
       
-      // Find all pending ITEMS across all orders (not just pending orders)
       const pendingItems: { orderId: string; itemId: string; itemName: string }[] = [];
       existingOrders.forEach(order => {
         (order.items || []).forEach((item: any) => {
@@ -581,7 +757,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
       
       console.log('Pending items to cancel:', pendingItems);
       
-      // Cancel each pending item
       let cancelledCount = 0;
       for (const pendingItem of pendingItems) {
         try { 
@@ -593,7 +768,6 @@ export default function TableOrderScreen({ route, navigation }: any) {
         }
       }
       
-      // Check if there are still active (non-cancelled) items remaining
       const hasActiveItems = existingOrders.some(order => 
         (order.items || []).some((item: any) => 
           item.status && !['pending', 'cancelled'].includes(item.status)
@@ -601,25 +775,28 @@ export default function TableOrderScreen({ route, navigation }: any) {
       );
       
       if (hasActiveItems || cancelledCount < pendingItems.length) {
-        // Reload orders to show updated state
         if (restaurantId) await loadExistingOrders(restaurantId);
         showToast(`${cancelledCount} pending item(s) cancelled.`, cancelledCount > 0 ? 'success' : 'warning');
         return;
       }
       
-      // If no active items remain, clear the table
       if (activeSessionId) { 
         try { 
           await tableAPI.completeSession(activeSessionId, { total_amount: 0, payment_status: 'cancelled' }); 
           setActiveSessionId(null); 
         } catch {} 
       }
-      try { await tableAPI.updateTableStatus(tableId, { status: 'available' }); } catch {}
+      try { 
+        await tableAPI.updateTableStatus(tableId, { status: 'available' }); 
+      } catch {}
       setExistingOrders([]);
       showToast('Table cleared!', 'success');
       setTimeout(() => navigation.goBack(), 1000);
-    } catch (e: any) { showToast(e.response?.data?.detail || 'Failed', 'error'); }
-    finally { setLoading(false); }
+    } catch (e: any) { 
+      showToast(e.response?.data?.detail || 'Failed', 'error'); 
+    } finally { 
+      setLoading(false); 
+    }
   };
 
   const handleRemoveItem = async (orderId: string, itemId: string) => {
@@ -632,17 +809,15 @@ export default function TableOrderScreen({ route, navigation }: any) {
       return; 
     }
     
-    // Find the item
     const item: any = order.items?.find((it: any) => it.id === itemId);
     console.log('Found item:', item);
     
     if (!item) { 
-      console.log('Item not found:', itemId, 'Available items:', order.items?.map((it: any) => ({ id: it.id, name: it.item_name })));
+      console.log('Item not found:', itemId);
       showToast('Item not found', 'error'); 
       return; 
     }
     
-    // Check if item can be cancelled (must be pending)
     if (item.status && item.status !== 'pending') { 
       showToast('Can only cancel pending items', 'warning'); 
       return; 
@@ -652,23 +827,21 @@ export default function TableOrderScreen({ route, navigation }: any) {
       setLoading(true);
       console.log('Calling updateItemStatus API:', { orderId, itemId, status: 'cancelled' });
       
-      // Use the per-item status API to cancel this specific item
       const response = await orderAPI.updateItemStatus(orderId, itemId, 'cancelled');
       console.log('API response:', response);
       
       if (response.success) {
         showToast('Item cancelled', 'success');
-        // Reload orders to get updated state
         if (restaurantId) await loadExistingOrders(restaurantId);
       } else {
         showToast('Failed to cancel item', 'error');
       }
     } catch (e: any) { 
       console.error('Remove item error:', e);
-      console.error('Error response:', e.response?.data);
       showToast(e.response?.data?.detail || 'Failed to cancel item', 'error'); 
+    } finally { 
+      setLoading(false); 
     }
-    finally { setLoading(false); }
   };
 
   const getMenuItemWidth = useCallback(() => {
@@ -681,32 +854,30 @@ export default function TableOrderScreen({ route, navigation }: any) {
 
   const getItemStatusSummary = (items: any[]) => {
     const s = { pending: 0, accepted: 0, preparing: 0, ready: 0, served: 0, cancelled: 0 };
-    items?.forEach(i => { const st = i.status || 'pending'; if (s[st as keyof typeof s] !== undefined) s[st as keyof typeof s]++; });
+    items?.forEach(i => { 
+      const st = i.status || 'pending'; 
+      if (s[st as keyof typeof s] !== undefined) s[st as keyof typeof s]++; 
+    });
     return s;
   };
 
   if (loading && !tableData) return <View style={[commonStyles.centered, { backgroundColor: colors.white }]}><Text>Loading...</Text></View>;
 
-  // Calculate unpaid total excluding cancelled orders and cancelled items
   const unpaidTotal = useMemo(() => {
     return existingOrders
       .filter(o => o.payment_status !== 'paid' && o.status !== 'cancelled')
       .reduce((sum, o) => {
-        // Calculate from non-cancelled items
         const itemsTotal = (o.items || [])
           .filter((item: any) => item.status !== 'cancelled')
           .reduce((itemSum: number, item: any) => itemSum + (item.total_price || 0), 0);
-        // Add tax (18%)
         return sum + (itemsTotal > 0 ? itemsTotal * 1.18 : o.total_amount);
       }, 0);
   }, [existingOrders]);
   
-  // Count pending ITEMS across all orders (not pending orders)
   const pendingCount = existingOrders.reduce((count, order) => {
     return count + (order.items || []).filter((item: any) => item.status === 'pending' || !item.status).length;
   }, 0);
   
-  // Check if there are active (non-pending, non-cancelled) items
   const activeNonPending = existingOrders.reduce((count, order) => {
     return count + (order.items || []).filter((item: any) => 
       item.status && !['pending', 'cancelled'].includes(item.status)
@@ -724,8 +895,17 @@ export default function TableOrderScreen({ route, navigation }: any) {
             </TouchableOpacity>
             <View style={styles.topBarCenter}>
               <Text style={styles.tableTitle}>{tableData?.number || 'Table'}</Text>
-              <Text style={styles.tableSubtitle}>{`Dine In${tableData?.current_guests ? ` • ${tableData.current_guests} Guests` : ''}`}</Text>
+              <Text style={styles.tableSubtitle}>
+                {`Dine In${tableData?.current_guests ? ` • ${tableData.current_guests} Guests` : ''}${activeSessionId ? ` • Session ${activeSessionId.slice(-6)}` : ''}`}
+              </Text>
             </View>
+            <TouchableOpacity onPress={refreshData} style={styles.refreshButton} disabled={loading}>
+              <Ionicons 
+                name="refresh" 
+                size={22} 
+                color={loading ? colors.blackLight : colors.black} 
+              />
+            </TouchableOpacity>
           </View>
 
           <ScrollView style={styles.orderItems} contentContainerStyle={styles.orderItemsContent}>
@@ -861,14 +1041,75 @@ export default function TableOrderScreen({ route, navigation }: any) {
           <ScrollView style={styles.menuScroll} contentContainerStyle={styles.menuGrid}>
             {filteredItems.length === 0 ? (
               <View style={styles.emptyMenu}><Ionicons name="restaurant-outline" size={48} color={colors.blackLight} /><Text style={styles.emptyMenuText}>No items found</Text></View>
-            ) : filteredItems.map(item => (
-              <TouchableOpacity key={item.id} style={[styles.menuItemCard, { width: getMenuItemWidth() }]} onPress={() => addToCart(item)}>
-                {item.image_url ? <Image source={{ uri: item.image_url }} style={styles.menuItemImage} resizeMode="cover" /> : <View style={styles.menuItemImagePlaceholder}><Ionicons name="fast-food-outline" size={32} color="#666" /></View>}
-                <View style={styles.menuItemInfo}><Text style={styles.menuItemName} numberOfLines={2}>{item.name}</Text><Text style={styles.menuItemPrice}>₹{item.base_price || item.variants?.[0]?.price || 0}</Text></View>
-                {item.type === 'veg' && <View style={[styles.typeBadge, styles.vegBadge]}><View style={styles.vegDot} /></View>}
-                {item.type === 'non_veg' && <View style={[styles.typeBadge, styles.nonVegBadge]}><View style={styles.nonVegDot} /></View>}
-              </TouchableOpacity>
-            ))}
+            ) : filteredItems.map(item => {
+              const isOutOfStock = !item.is_available;
+              return (
+                <TouchableOpacity 
+                  key={item.id} 
+                  style={[
+                    styles.menuItemCard, 
+                    { width: getMenuItemWidth() },
+                    isOutOfStock && styles.menuItemCardOutOfStock
+                  ]} 
+                  onPress={() => addToCart(item)}
+                  activeOpacity={isOutOfStock ? 0.9 : 0.7}
+                >
+                  <View style={styles.menuItemImageContainer}>
+                    {item.image_url ? (
+                      <Image 
+                        source={{ uri: item.image_url }} 
+                        style={[
+                          styles.menuItemImage,
+                          isOutOfStock && styles.menuItemImageOutOfStock
+                        ]} 
+                        resizeMode="cover" 
+                      />
+                    ) : (
+                      <View style={[
+                        styles.menuItemImagePlaceholder,
+                        isOutOfStock && styles.menuItemImageOutOfStock
+                      ]}>
+                        <Ionicons name="fast-food-outline" size={32} color={isOutOfStock ? "#444" : "#666"} />
+                      </View>
+                    )}
+                    {isOutOfStock && (
+                      <View style={styles.outOfStockOverlay}>
+                        <View style={styles.outOfStockBadge}>
+                          <Text style={styles.outOfStockText}>OUT OF STOCK</Text>
+                        </View>
+                      </View>
+                    )}
+                  </View>
+                  <View style={styles.menuItemInfo}>
+                    <Text 
+                      style={[
+                        styles.menuItemName, 
+                        isOutOfStock && styles.menuItemNameOutOfStock
+                      ]} 
+                      numberOfLines={2}
+                    >
+                      {item.name}
+                    </Text>
+                    <Text style={[
+                      styles.menuItemPrice,
+                      isOutOfStock && styles.menuItemPriceOutOfStock
+                    ]}>
+                      ₹{item.base_price || item.variants?.[0]?.price || 0}
+                    </Text>
+                  </View>
+                  {item.type === 'veg' && (
+                    <View style={[styles.typeBadge, styles.vegBadge, isOutOfStock && styles.typeBadgeOutOfStock]}>
+                      <View style={styles.vegDot} />
+                    </View>
+                  )}
+                  {item.type === 'non_veg' && (
+                    <View style={[styles.typeBadge, styles.nonVegBadge, isOutOfStock && styles.typeBadgeOutOfStock]}>
+                      <View style={styles.nonVegDot} />
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
           </ScrollView>
         </View>
       </View>
@@ -913,6 +1154,7 @@ const createStyles = (screenWidth: number, isMobile: boolean, isTablet: boolean,
     topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderBottomWidth: 1, borderBottomColor: '#e0e0e0', backgroundColor: '#fff' },
     backButton: { padding: spacing.xs },
     topBarCenter: { flex: 1, marginLeft: spacing.sm },
+    refreshButton: { padding: spacing.xs, marginLeft: spacing.sm },
     tableTitle: { fontSize: isMobile ? 18 : 20, fontWeight: '700', color: colors.black },
     tableSubtitle: { fontSize: isMobile ? 12 : 14, color: colors.blackLight, marginTop: 2 },
     orderItems: { flex: 1 },
@@ -978,12 +1220,21 @@ const createStyles = (screenWidth: number, isMobile: boolean, isTablet: boolean,
     emptyMenu: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xl * 2, width: '100%' },
     emptyMenuText: { fontSize: 16, fontWeight: '600', color: colors.blackLight, marginTop: spacing.md },
     menuItemCard: { backgroundColor: '#2a2a2a', borderRadius: borderRadius.md, overflow: 'hidden' },
+    menuItemCardOutOfStock: { backgroundColor: '#1a1a1a', borderWidth: 1, borderColor: '#333' },
+    menuItemImageContainer: { position: 'relative' },
     menuItemImage: { width: '100%', height: isMobile ? 100 : 120, backgroundColor: '#333' },
+    menuItemImageOutOfStock: { opacity: 0.4 },
     menuItemImagePlaceholder: { width: '100%', height: isMobile ? 100 : 120, backgroundColor: '#3a3a3a', alignItems: 'center', justifyContent: 'center' },
+    outOfStockOverlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0, 0, 0, 0.7)', alignItems: 'center', justifyContent: 'center' },
+    outOfStockBadge: { backgroundColor: '#EF4444', paddingHorizontal: spacing.sm, paddingVertical: 4, borderRadius: borderRadius.sm },
+    outOfStockText: { fontSize: 11, fontWeight: '700', color: '#fff', letterSpacing: 0.5 },
     menuItemInfo: { padding: spacing.sm },
     menuItemName: { fontSize: 13, fontWeight: '600', color: '#fff', marginBottom: 4 },
+    menuItemNameOutOfStock: { color: '#999' },
     menuItemPrice: { fontSize: 15, fontWeight: '700', color: '#4CAF50' },
+    menuItemPriceOutOfStock: { color: '#666', textDecorationLine: 'line-through' },
     typeBadge: { position: 'absolute', top: spacing.xs, right: spacing.xs, width: 18, height: 18, borderRadius: 3, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+    typeBadgeOutOfStock: { opacity: 0.5 },
     vegBadge: { borderColor: '#4CAF50' },
     nonVegBadge: { borderColor: '#F44336' },
     vegDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#4CAF50' },

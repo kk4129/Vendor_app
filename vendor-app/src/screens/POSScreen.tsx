@@ -1,7 +1,12 @@
 /**
- * POS (Point of Sale) Screen with Kitchen Receipt Printing
+ * POS (Point of Sale) Screen with Session Isolation Fix
  * 
- * COMPLETE WORKING VERSION
+ * UPDATED VERSION - Fixed session isolation issue
+ * 
+ * KEY CHANGES:
+ * 1. Pass isNewSession flag when starting new table sessions
+ * 2. Pass sessionId when navigating to TableOrderScreen
+ * 3. Distinguish between new sessions (isNewSession: true) and existing sessions (isNewSession: false)
  * 
  * FEATURES:
  * - Auto-prints kitchen receipt when order is created at checkout
@@ -9,10 +14,12 @@
  * - Shows items to prepare without prices for kitchen staff
  * - Separate receipts for Dine-In and Quick Serve orders
  * - Kitchen display format with item quantities prominent
+ * - FIXED: Session isolation for multiple tables
  * 
  * Two main categories:
  * 1. Dine-In - Shows table layout with grid view
  *    - Prints table number prominently
+ *    - Properly passes session information when navigating
  * 2. Quick Serve - Shows menu with cart for takeaway
  *    - Prints "TAKEAWAY" with customer name if provided
  */
@@ -552,6 +559,7 @@ export default function POSScreen({ navigation }: any) {
     return getStatusConfig(table.status).label;
   }, [formatDuration, getStatusConfig]);
 
+  // ==================== FIXED: Handle table press with proper session info ====================
   const handleTablePress = useCallback((table: Table) => {
     if (table.status === 'available') {
       setSelectedTable(table);
@@ -560,7 +568,13 @@ export default function POSScreen({ navigation }: any) {
       setShowGuestModal(true);
       showToast(`Table ${table.number} selected`, 'info');
     } else if (table.status === 'occupied') {
-      navigation.navigate('TableOrder', { tableId: table.id, table });
+      // Navigate with isNewSession = false for existing occupied tables
+      navigation.navigate('TableOrder', { 
+        tableId: table.id, 
+        table: table,
+        sessionId: table.current_session_id || null,
+        isNewSession: false  // CRITICAL: Mark as existing session
+      });
     } else if (table.status === 'reserved') {
       showToast('This table is reserved', 'warning');
     } else if (table.status === 'cleaning') {
@@ -619,12 +633,23 @@ export default function POSScreen({ navigation }: any) {
     await startSession(count);
   };
 
+  // ==================== FIXED: Start session with proper navigation params ====================
   const startSession = async (count: number) => {
     if (!selectedTable || !restaurantId) return;
 
     try {
       setStartingSession(true);
-      await tableAPI.startSession({ table_id: selectedTable.id, guest_count: count });
+      
+      // Start the session and get session ID
+      const sessionResponse = await tableAPI.startSession({ 
+        table_id: selectedTable.id, 
+        guest_count: count 
+      });
+      
+      // Extract session ID from response
+      const sessionId = sessionResponse?.data?.id || sessionResponse?.data?.session_id;
+      
+      console.log('Session started with ID:', sessionId);
       
       setShowGuestModal(false);
       setShowCapacityWarning(false);
@@ -632,11 +657,22 @@ export default function POSScreen({ navigation }: any) {
       
       await loadTables(restaurantId);
 
-      const updatedTable = { ...selectedTable, status: 'occupied' };
+      const updatedTable = { ...selectedTable, status: 'occupied', current_session_id: sessionId };
       setSelectedTable(null);
       setGuestCount('2');
 
-      navigation.navigate('TableOrder', { tableId: selectedTable.id, table: updatedTable });
+      // Small delay to ensure state updates
+      setTimeout(() => {
+        // Navigate with isNewSession = true for newly started sessions
+        navigation.navigate('TableOrder', { 
+          tableId: selectedTable.id, 
+          table: updatedTable,
+          sessionId: sessionId,        // Pass the new session ID
+          guestCount: count,           // Pass guest count
+          isNewSession: true           // CRITICAL: Mark as NEW session
+        });
+      }, 100);
+      
     } catch (error: any) {
       showToast(error.response?.data?.detail || 'Failed to start session', 'error');
     } finally {
@@ -1272,7 +1308,7 @@ export default function POSScreen({ navigation }: any) {
   );
 }
 
-// Styles
+// Styles (keeping existing)
 const createStyles = (
   screenWidth: number,
   isMobile: boolean,

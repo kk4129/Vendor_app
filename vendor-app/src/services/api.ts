@@ -412,19 +412,75 @@ export const tableAPI = {
   deleteTable: (tableId: string) =>
     api.delete(`/table-management/tables/${tableId}`),
   
-  // Sessions
-  startSession: (data: { table_id: string; guest_count: number; waiter_id?: string }) =>
-    api.post('/table-management/sessions/start', data),
+  // Sessions - CRITICAL FOR SESSION ISOLATION
   
+  /**
+   * Start a new table session
+   * This will automatically end any existing session on the table
+   */
+  startSession: async (data: { table_id: string; guest_count: number; waiter_id?: string }) => {
+    console.log('Starting new session for table:', data.table_id, 'with guests:', data.guest_count);
+    try {
+      const response = await api.post('/table-management/sessions/start', data);
+      console.log('Session started successfully:', response.data);
+      return response;
+    } catch (error) {
+      console.error('Failed to start session:', error);
+      throw error;
+    }
+  },
+  
+  /**
+   * Complete/end a table session
+   */
   completeSession: (sessionId: string, data: { total_amount: number; payment_status: string }) =>
     api.post(`/table-management/sessions/${sessionId}/complete`, data),
   
+  /**
+   * Get all active sessions for a restaurant
+   */
   getActiveSessions: (restaurantId: string) =>
     api.get(`/table-management/sessions/active/${restaurantId}`),
   
+  /**
+   * Get active session for a specific table
+   */
+  getActiveSession: async (tableId: string) => {
+    try {
+      const response = await api.get(`/table-management/tables/${tableId}/active-session`);
+      return response;
+    } catch (error) {
+      console.error('Get active session error:', error);
+      // Return null if no active session
+      if (axios.isAxiosError(error) && error.response?.status === 404) {
+        return { data: null };
+      }
+      throw error;
+    }
+  },
+  
+  /**
+   * End a session
+   */
+  endSession: async (sessionId: string) => {
+    try {
+      const response = await api.post(`/table-management/sessions/${sessionId}/end`);
+      return response;
+    } catch (error) {
+      console.error('End session error:', error);
+      throw error;
+    }
+  },
+  
+  /**
+   * Get session details by ID
+   */
   getSession: (sessionId: string) =>
     api.get(`/table-management/sessions/${sessionId}`),
   
+  /**
+   * Get session history
+   */
   getSessionHistory: (restaurantId: string, params?: { start_date?: string; end_date?: string; table_id?: string }) =>
     api.get(`/table-management/sessions/history/${restaurantId}`, { params }),
   
@@ -459,5 +515,6 @@ export const analyticsAPI = {
   getDashboard: (restaurantId: string) =>
     api.get(`/analytics/dashboard/${restaurantId}`),
 };
+
 
 export default api;

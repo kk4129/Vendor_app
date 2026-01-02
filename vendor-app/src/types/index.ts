@@ -63,6 +63,7 @@ export interface Order {
   customer_phone: string | null;
   table_id: string | null;
   table_number: string | null;
+  session_id?: string | null;
   status: 'pending' | 'accepted' | 'preparing' | 'ready' | 'completed' | 'cancelled';
   subtotal: number;
   discount_amount: number;
@@ -104,6 +105,7 @@ export interface Table {
   occupied_since: string | null;
   is_active: boolean;
   occupied_duration?: number;
+  current_session_id?: string | null;
   needs_attention?: boolean;
 }
 
