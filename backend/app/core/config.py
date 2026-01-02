@@ -26,8 +26,8 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
     
     # Database
-    DATABASE_URL: str = "postgresql://postgres:123456@localhost:5432/shopinstreet_dev"
-    SYNC_DATABASE_URL: str = "postgresql://postgres:123456@localhost:5432/shopinstreet_dev"
+    DATABASE_URL: str = "postgresql://postgres:122333@localhost:5432/merge_db"
+    SYNC_DATABASE_URL: str = "postgresql://postgres:122333@localhost:5432/merge_db"
     
     # JWT
     JWT_SECRET_KEY: str = "your-jwt-secret-key"
@@ -36,6 +36,10 @@ class Settings(BaseSettings):
     
     # CORS
     CORS_ORIGINS: str = "http://localhost:8081"
+    
+    #RazorPay
+    RAZORPAY_KEY_ID: str = "rzp_live_RyFAarspI0HCPF"
+    RAZORPAY_KEY_SECRET: str = "vULqf5LRz54s1NRo1oTMwgnr"
     
     @field_validator("CORS_ORIGINS")
     @classmethod

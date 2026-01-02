@@ -1,87 +1,109 @@
-import React, { useState, useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet, StatusBar } from 'react-native';
+/**
+ * App.tsx - Root Application Component
+ * 
+ * Navigation flow:
+ * - isLoading: true → Show loading screen
+ * - isAuthenticated: false → Show AuthNavigator
+ * - isAuthenticated: true → Show CustomerNavigator
+ */
+
+import React, { useEffect } from 'react';
+import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { View, ActivityIndicator, StyleSheet, Text } from 'react-native';
+
+// Providers
+import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { CartProvider } from './src/context/CartContext';
+
+// Navigators
 import AuthNavigator from './src/navigation/AuthNavigator';
 import CustomerNavigator from './src/navigation/CustomerNavigator';
+
+// Theme
 import { colors } from './src/styles/theme';
 
-export default function App() {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [user, setUser] = useState<any>(null);
+// ============================================
+// APP CONTENT - Decides which navigator to show
+// ============================================
 
+function AppContent() {
+  const { user, isLoading, isAuthenticated, handleAuthSuccess, logout } = useAuth();
+
+  // Debug: Log every render
+  console.log('[AppContent] ====== RENDER ======');
+  console.log('[AppContent] isLoading:', isLoading);
+  console.log('[AppContent] isAuthenticated:', isAuthenticated);
+  console.log('[AppContent] user:', user?.id || 'null');
+
+  // Also log on mount and state changes
   useEffect(() => {
-    checkAuthStatus();
-  }, []);
+    console.log('[AppContent] useEffect - state changed');
+    console.log('[AppContent] → isLoading:', isLoading);
+    console.log('[AppContent] → isAuthenticated:', isAuthenticated);
+    console.log('[AppContent] → user:', user?.id || 'null');
+  }, [isLoading, isAuthenticated, user]);
 
-  const checkAuthStatus = async () => {
-    try {
-      const token = await AsyncStorage.getItem('access_token');
-      const userData = await AsyncStorage.getItem('user_data');
-      
-      if (token && userData) {
-        setUser(JSON.parse(userData));
-        setIsAuthenticated(true);
-      }
-    } catch (error) {
-      console.error('Auth check failed:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleAuthSuccess = async (userData: any, token: string) => {
-    try {
-      await AsyncStorage.setItem('access_token', token);
-      await AsyncStorage.setItem('user_data', JSON.stringify(userData));
-      setUser(userData);
-      setIsAuthenticated(true);
-    } catch (error) {
-      console.error('Failed to save auth data:', error);
-    }
-  };
-
-  const handleLogout = async () => {
-    try {
-      await AsyncStorage.removeItem('access_token');
-      await AsyncStorage.removeItem('user_data');
-      setUser(null);
-      setIsAuthenticated(false);
-    } catch (error) {
-      console.error('Logout failed:', error);
-    }
-  };
-
+  // Loading state
   if (isLoading) {
+    console.log('[AppContent] → Rendering: LOADING SCREEN');
     return (
       <View style={styles.loadingContainer}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        <ActivityIndicator size="large" color="#6366F1" />
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={styles.loadingText}>Loading...</Text>
       </View>
     );
   }
 
+  // Not authenticated - show auth flow
+  if (!isAuthenticated || !user) {
+    console.log('[AppContent] → Rendering: AUTH NAVIGATOR');
+    return <AuthNavigator onAuthSuccess={handleAuthSuccess} />;
+  }
+
+  // Authenticated - show main app
+  console.log('[AppContent] → Rendering: CUSTOMER NAVIGATOR');
+  return (
+    <CartProvider>
+      <CustomerNavigator user={user} onLogout={logout} />
+    </CartProvider>
+  );
+}
+
+// ============================================
+// ROOT APP
+// ============================================
+
+export default function App() {
+  console.log('[App] Root render');
+  
   return (
     <SafeAreaProvider>
       <NavigationContainer>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
-        {isAuthenticated ? (
-          <CustomerNavigator user={user} onLogout={handleLogout} />
-        ) : (
-          <AuthNavigator onAuthSuccess={handleAuthSuccess} />
-        )}
+        <AuthProvider>
+          <StatusBar style="dark" />
+          <AppContent />
+        </AuthProvider>
       </NavigationContainer>
     </SafeAreaProvider>
   );
 }
+
+// ============================================
+// STYLES
+// ============================================
 
 const styles = StyleSheet.create({
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.white,
+    gap: 16,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: colors.textSecondary,
   },
 });
