@@ -1,4 +1,3 @@
-# backend/app/models/user.py
 from sqlalchemy import Column, String, Boolean, DateTime, Integer, TIMESTAMP
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -10,17 +9,11 @@ class User(BaseModel):
     """
     User model for authentication.
     Uses phone number as primary identifier (Indian +91 numbers).
-    
-    NOTE: This is for AUTHENTICATION only.
-    Customer data (orders, loyalty) is stored in the Customer model per restaurant.
     """
     
     __tablename__ = "users"
     
-    # ============================================
-    # PHONE NUMBER (primary identifier)
-    # ============================================
-    
+    # Phone number (primary identifier)
     phone = Column(
         String(15),
         unique=True,
@@ -29,17 +22,11 @@ class User(BaseModel):
         comment="Phone number with country code, e.g., +919876543210"
     )
     
-    # ============================================
-    # OPTIONAL FIELDS
-    # ============================================
-    
+    # Optional fields
     name = Column(String(255), nullable=True)
     email = Column(String(255), nullable=True)
     
-    # ============================================
-    # ACCOUNT STATUS
-    # ============================================
-    
+    # Account status
     is_active = Column(Boolean, default=True, nullable=False)
     is_verified = Column(Boolean, default=False, nullable=False)
     
@@ -47,42 +34,51 @@ class User(BaseModel):
     last_login_at = Column(DateTime, nullable=True)
     
     # ============================================
-    # LEGACY LOYALTY FIELDS (kept for backwards compatibility)
-    # NOTE: Actual loyalty data is now in Customer model per restaurant
+    # LOYALTY FIELDS
     # ============================================
-    
     loyalty_points = Column(Integer, default=0, nullable=False)
     last_order_date = Column(TIMESTAMP, nullable=True)
     
     # ============================================
-    # RELATIONSHIPS
+    # RELATIONSHIPS - FIXED ✅
     # ============================================
     
-    # Orders placed by this user (as authenticated user)
+    saved_restaurants = relationship(
+        "SavedRestaurant", 
+        back_populates="user", 
+        cascade="all, delete-orphan")
     orders = relationship(
         "Order",
         back_populates="customer",
         foreign_keys="Order.customer_id"
     )
     
+    # loyalty_transactions = relationship(
+    #     "LoyaltyTransaction",
+    #     back_populates="customer",
+    #     cascade="all, delete-orphan",
+    #     lazy="dynamic"
+    # )
+    addresses = relationship(
+        "UserAddress", 
+        back_populates="user",
+        cascade="all, delete-orphan",
+        order_by="desc(UserAddress.is_default), desc(UserAddress.created_at)"
+    )
+    carts = relationship("Cart", back_populates="user", cascade="all, delete-orphan")
+    orders = relationship("Order", back_populates="customer", foreign_keys="Order.customer_id")
+
     # ============================================
-    # NOTE: Removed relationships that caused errors:
-    # - loyalty_transactions → now links to Customer, not User
-    # - restaurants → only add if Restaurant has 'owner' back_populates
+    # LOYALTY HELPER PROPERTIES
     # ============================================
-    
-    # ============================================
-    # HELPER PROPERTIES
-    # ============================================
-    
     @property
     def has_loyalty_points(self) -> bool:
-        """Does user have any points? (Legacy - use Customer model instead)"""
+        """Does customer have any points?"""
         return self.loyalty_points > 0
     
     @property
     def days_since_last_order(self) -> int:
-        """How many days since last order? (Legacy - use Customer model instead)"""
+        """How many days since last order?"""
         if not self.last_order_date:
             return 9999
         
@@ -92,7 +88,7 @@ class User(BaseModel):
     
     @property
     def is_loyalty_active(self) -> bool:
-        """Are points still active? (Legacy - use Customer model instead)"""
+        """Are points still active? (Not expired due to 6 months inactivity)"""
         return self.days_since_last_order < 180
     
     def __repr__(self):

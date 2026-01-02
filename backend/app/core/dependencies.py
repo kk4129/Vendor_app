@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.db.session import get_db
 from app.models.user import User
+from app.models.restaurant import Restaurant
 from app.core.security import verify_token
 
 # HTTP Bearer token scheme
@@ -23,20 +24,10 @@ async def get_current_user(
 ) -> User:
     """
     Get current authenticated user from JWT token.
-    
-    Args:
-        credentials: Bearer token from Authorization header
-        db: Database session
-    
-    Returns:
-        Current user
-    
-    Raises:
-        HTTPException: If token is invalid or user not found
+    Supports both phone-based and id-based tokens.
     """
     token = credentials.credentials
     
-    # Verify JWT token
     payload = verify_token(token)
     if not payload:
         raise HTTPException(
@@ -45,17 +36,24 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    # Get phone from token
-    phone: str = payload.get("sub")
-    if not phone:
+    sub: str = payload.get("sub")
+    if not sub:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token payload",
             headers={"WWW-Authenticate": "Bearer"},
         )
     
-    # Get user from database
-    result = await db.execute(select(User).where(User.phone == phone))
+    # Check if sub is a UUID (user_id) or phone number
+    import uuid
+    try:
+        # Try to parse as UUID
+        user_id = uuid.UUID(sub)
+        result = await db.execute(select(User).where(User.id == user_id))
+    except ValueError:
+        # Not a UUID, treat as phone number
+        result = await db.execute(select(User).where(User.phone == sub))
+    
     user = result.scalars().first()
     
     if not user:
@@ -72,3 +70,40 @@ async def get_current_user(
         )
     
     return user
+
+
+async def get_current_restaurant(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db)
+) -> Restaurant:
+    """
+    Get the restaurant owned by the current authenticated user.
+    
+    Args:
+        current_user: The authenticated user (restaurant owner)
+        db: Database session
+    
+    Returns:
+        Restaurant owned by the current user
+    
+    Raises:
+        HTTPException: If user doesn't own a restaurant
+    """
+    result = await db.execute(
+        select(Restaurant).where(Restaurant.owner_id == current_user.id)
+    )
+    restaurant = result.scalars().first()
+    
+    if not restaurant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No restaurant found for this user"
+        )
+    
+    if not restaurant.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Restaurant is inactive"
+        )
+    
+    return restaurant

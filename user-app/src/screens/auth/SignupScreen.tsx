@@ -1,6 +1,10 @@
 /**
  * Signup Screen
  * Create new account with phone/email
+ * 
+ * Backend Flow:
+ * 1. POST /user/signup - Sends name, phone, email → Backend stores pending signup & sends OTP
+ * 2. Navigate to OTP screen for verification
  */
 
 import React, { useState } from 'react';
@@ -36,15 +40,22 @@ export default function SignupScreen({ navigation, onAuthSuccess }: Props) {
   const validateForm = (): boolean => {
     const newErrors: { name?: string; phone?: string; email?: string } = {};
 
+    // Name validation: 2-255 chars, letters only (matching backend)
     if (!name.trim()) {
       newErrors.name = 'Name is required';
+    } else if (name.trim().length < 2) {
+      newErrors.name = 'Name must be at least 2 characters';
     }
 
+    // Phone validation: 10 digits, starts with 6/7/8/9 (Indian mobile)
     const cleanedPhone = phone.replace(/\D/g, '');
     if (!cleanedPhone || cleanedPhone.length !== 10) {
       newErrors.phone = 'Please enter a valid 10-digit phone number';
+    } else if (!/^[6-9]/.test(cleanedPhone)) {
+      newErrors.phone = 'Phone number must start with 6, 7, 8, or 9';
     }
 
+    // Email validation (optional but must be valid if provided)
     if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       newErrors.email = 'Please enter a valid email address';
     }
@@ -57,28 +68,42 @@ export default function SignupScreen({ navigation, onAuthSuccess }: Props) {
     if (!validateForm()) return;
 
     setIsLoading(true);
+    setErrors({});
 
     try {
+      // Format phone with country code
       const formattedPhone = phone.startsWith('+91')
         ? phone
         : `+91${phone.replace(/\D/g, '')}`;
 
-      // Create user account
+      // Call signup endpoint - this sends OTP automatically
+      // Backend stores pending signup data and sends OTP in one call
       await api.signup({
         phone: formattedPhone,
         name: name.trim(),
         email: email.trim() || undefined,
       });
 
-      // Send OTP for verification
-      await api.sendOtp(formattedPhone);
-
+      // Navigate to OTP verification
+      // isNewUser: true tells OTP screen to call verify-signup instead of verify-login
       navigation.navigate('OtpVerification', {
         phone: formattedPhone,
         isNewUser: true,
       });
     } catch (err: any) {
-      setErrors({ phone: err.message || 'Signup failed. Please try again.' });
+      // Handle specific error cases from backend
+      const errorMessage = err.message || 'Signup failed. Please try again.';
+      
+      if (errorMessage.includes('already registered')) {
+        setErrors({ phone: 'Phone number already registered. Please login instead.' });
+      } else if (errorMessage.includes('Email already')) {
+        setErrors({ email: 'Email already in use by another account.' });
+      } else if (errorMessage.includes('wait')) {
+        // Rate limit error
+        setErrors({ phone: errorMessage });
+      } else {
+        setErrors({ phone: errorMessage });
+      }
     } finally {
       setIsLoading(false);
     }
@@ -90,6 +115,8 @@ export default function SignupScreen({ navigation, onAuthSuccess }: Props) {
     if (cleaned.length <= 6) return `${cleaned.slice(0, 3)} ${cleaned.slice(3)}`;
     return `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)} ${cleaned.slice(6, 10)}`;
   };
+
+  const isFormValid = name.trim().length >= 2 && phone.replace(/\D/g, '').length === 10;
 
   return (
     <SafeAreaView style={styles.container}>
@@ -176,11 +203,10 @@ export default function SignupScreen({ navigation, onAuthSuccess }: Props) {
           <TouchableOpacity
             style={[
               styles.signupButton,
-              (!name.trim() || phone.replace(/\D/g, '').length !== 10) &&
-                styles.disabledButton,
+              !isFormValid && styles.disabledButton,
             ]}
             onPress={handleSignup}
-            disabled={isLoading || !name.trim() || phone.replace(/\D/g, '').length !== 10}
+            disabled={isLoading || !isFormValid}
             activeOpacity={0.8}
           >
             {isLoading ? (

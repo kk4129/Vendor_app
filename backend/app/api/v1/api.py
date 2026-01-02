@@ -13,11 +13,30 @@ from app.api.v1.endpoints import api_table_management
 from app.api.v1.endpoints import loyalty
 from app.api.v1.endpoints import customers
 from app.api.v1.endpoints import api_analytics
-
+from app.api.v1.endpoints import user
+from app.api.v1.endpoints import cart
+from app.api.v1.endpoints import address
+from app.api.v1.endpoints import customer_payments
+from app.api.v1.endpoints import saved_restaurants  
 api_router = APIRouter()
 
 # Include auth endpoints
 api_router.include_router(auth.router, prefix="/auth", tags=["authentication"])
+
+#Include user endpoints
+api_router.include_router(user.router, prefix="/user", tags=["user"])
+
+# Include cart endpoints
+api_router.include_router(cart.router, prefix="/cart", tags=["cart"])
+
+# Include address endpoints
+api_router.include_router(address.router, prefix="/address", tags=["address"])
+
+# Include payment endpoints
+api_router.include_router(customer_payments.router, prefix="/customer/payments", tags=["payments"])
+
+# Include saved restaurants endpoints
+api_router.include_router(saved_restaurants.router, prefix="/customer")
 
 # Include restaurant endpoints
 api_router.include_router(restaurants.router, prefix="/restaurants", tags=["restaurants"])

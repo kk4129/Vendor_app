@@ -1,9 +1,9 @@
 /**
  * Saved Screen
- * User's saved/favorite restaurants
+ * User's saved/favorite restaurants with API integration
  */
 
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -11,26 +11,143 @@ import {
   FlatList,
   TouchableOpacity,
   Image,
+  ActivityIndicator,
+  RefreshControl,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, borderRadius, shadows } from '../../styles/theme';
+import savedRestaurantsApi, { SavedRestaurant } from '../../services/savedRestaurantsApi';
+import { useAuth } from '../../context/AuthContext';
+import { HomeStackParamList } from '../../navigation/types';
 
-interface SavedRestaurant {
-  id: string;
-  name: string;
-  address: string;
-  city: string;
-  cuisine_types: string[];
-  logo_url?: string;
-  savedAt: string;
-}
+// ============================================
+// TYPES
+// ============================================
 
-// Mock data - will be replaced with actual API data
-const MOCK_SAVED: SavedRestaurant[] = [];
+type SavedScreenNavigationProp = NativeStackNavigationProp<HomeStackParamList>;
+
+// ============================================
+// MAIN COMPONENT
+// ============================================
 
 export default function SavedScreen() {
-  const [savedRestaurants] = useState<SavedRestaurant[]>(MOCK_SAVED);
+  const navigation = useNavigation<SavedScreenNavigationProp>();
+  const { isAuthenticated } = useAuth();
+  
+  const [savedRestaurants, setSavedRestaurants] = useState<SavedRestaurant[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  // ============================================
+  // LOAD DATA
+  // ============================================
+
+  const loadSavedRestaurants = useCallback(async () => {
+    if (!isAuthenticated) {
+      setIsLoading(false);
+      return;
+    }
+
+    try {
+      console.log('[SavedScreen] Loading saved restaurants...');
+      const response = await savedRestaurantsApi.getSavedRestaurants();
+      console.log('[SavedScreen] Loaded:', response.total, 'restaurants');
+      setSavedRestaurants(response.saved_restaurants);
+    } catch (error: any) {
+      console.error('[SavedScreen] Failed to load:', error);
+      // Don't show error for unauthenticated users
+      if (error.message?.includes('401')) {
+        setSavedRestaurants([]);
+      }
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, [isAuthenticated]);
+
+  // Refresh on screen focus
+  useFocusEffect(
+    useCallback(() => {
+      setIsLoading(true);
+      loadSavedRestaurants();
+    }, [loadSavedRestaurants])
+  );
+
+  const onRefresh = useCallback(() => {
+    setIsRefreshing(true);
+    loadSavedRestaurants();
+  }, [loadSavedRestaurants]);
+
+  // ============================================
+  // HANDLERS
+  // ============================================
+
+  const handleExploreRestaurants = () => {
+    // SavedScreen is inside ProfileStack, which is inside ProfileTab
+    // We need to navigate to HomeTab in the parent tab navigator
+    // Use navigation.getParent() to access the tab navigator
+    try {
+      // Get the tab navigator (parent of ProfileStack)
+      const tabNavigator = navigation.getParent();
+      if (tabNavigator) {
+        tabNavigator.navigate('HomeTab');
+      }
+    } catch (error) {
+      console.log('[SavedScreen] Navigation error:', error);
+    }
+  };
+
+  const handleRestaurantPress = (restaurant: SavedRestaurant) => {
+    // Navigate to restaurant detail
+    navigation.navigate('Restaurant', {
+      restaurantId: restaurant.restaurant_id,
+      restaurantName: restaurant.restaurant.name,
+    });
+  };
+
+  const handleUnsaveRestaurant = async (restaurantId: string, restaurantName: string) => {
+    Alert.alert(
+      'Remove from Saved',
+      `Remove ${restaurantName} from your saved restaurants?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            setRemovingId(restaurantId);
+            try {
+              await savedRestaurantsApi.unsaveRestaurant(restaurantId);
+              // Remove from local state
+              setSavedRestaurants(prev => 
+                prev.filter(item => item.restaurant_id !== restaurantId)
+              );
+              console.log('[SavedScreen] Removed:', restaurantId);
+            } catch (error) {
+              console.error('[SavedScreen] Failed to unsave:', error);
+              Alert.alert('Error', 'Failed to remove restaurant. Please try again.');
+            } finally {
+              setRemovingId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleLogin = () => {
+    // Navigate to login screen
+    navigation.navigate('Login' as any);
+  };
+
+  // ============================================
+  // RENDER FUNCTIONS
+  // ============================================
 
   const renderEmptyState = () => (
     <View style={styles.emptyContainer}>
@@ -41,45 +158,142 @@ export default function SavedScreen() {
       <Text style={styles.emptyText}>
         Tap the heart icon on any restaurant to save it for later
       </Text>
-      <TouchableOpacity style={styles.exploreButton}>
+      <TouchableOpacity 
+        style={styles.exploreButton}
+        onPress={handleExploreRestaurants}
+        activeOpacity={0.8}
+      >
         <Text style={styles.exploreButtonText}>Explore Restaurants</Text>
       </TouchableOpacity>
     </View>
   );
 
-  const renderRestaurant = ({ item }: { item: SavedRestaurant }) => (
-    <TouchableOpacity style={styles.restaurantCard} activeOpacity={0.9}>
-      <View style={styles.cardImage}>
-        {item.logo_url ? (
-          <Image
-            source={{ uri: item.logo_url }}
-            style={styles.image}
-            resizeMode="cover"
-          />
-        ) : (
-          <View style={styles.imagePlaceholder}>
-            <Ionicons name="restaurant" size={28} color={colors.gray300} />
-          </View>
-        )}
+  const renderLoginPrompt = () => (
+    <View style={styles.emptyContainer}>
+      <View style={styles.emptyIconContainer}>
+        <Ionicons name="person-outline" size={48} color={colors.gray300} />
       </View>
-      <View style={styles.cardContent}>
-        <Text style={styles.cardName} numberOfLines={1}>
-          {item.name}
-        </Text>
-        <Text style={styles.cardAddress} numberOfLines={1}>
-          {item.address}, {item.city}
-        </Text>
-        {item.cuisine_types?.length > 0 && (
-          <Text style={styles.cardCuisine} numberOfLines={1}>
-            {item.cuisine_types.slice(0, 3).join(' • ')}
-          </Text>
-        )}
-      </View>
-      <TouchableOpacity style={styles.heartButton}>
-        <Ionicons name="heart" size={22} color={colors.red} />
+      <Text style={styles.emptyTitle}>Login Required</Text>
+      <Text style={styles.emptyText}>
+        Please login to view and manage your saved restaurants
+      </Text>
+      <TouchableOpacity 
+        style={styles.exploreButton}
+        onPress={handleLogin}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.exploreButtonText}>Login</Text>
       </TouchableOpacity>
-    </TouchableOpacity>
+      <TouchableOpacity 
+        style={styles.secondaryButton}
+        onPress={handleExploreRestaurants}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.secondaryButtonText}>Explore Restaurants</Text>
+      </TouchableOpacity>
+    </View>
   );
+
+  const renderRestaurant = ({ item }: { item: SavedRestaurant }) => {
+    const isRemoving = removingId === item.restaurant_id;
+    
+    return (
+      <TouchableOpacity 
+        style={[styles.restaurantCard, isRemoving && styles.removingCard]}
+        activeOpacity={0.9}
+        onPress={() => handleRestaurantPress(item)}
+        disabled={isRemoving}
+      >
+        <View style={styles.cardImage}>
+          {item.restaurant.logo_url ? (
+            <Image
+              source={{ uri: item.restaurant.logo_url }}
+              style={styles.image}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={styles.imagePlaceholder}>
+              <Ionicons name="restaurant" size={28} color={colors.gray300} />
+            </View>
+          )}
+        </View>
+        
+        <View style={styles.cardContent}>
+          <Text style={styles.cardName} numberOfLines={1}>
+            {item.restaurant.name}
+          </Text>
+          <Text style={styles.cardAddress} numberOfLines={1}>
+            {item.restaurant.address}, {item.restaurant.city}
+          </Text>
+          {item.restaurant.cuisine_types?.length > 0 && (
+            <Text style={styles.cardCuisine} numberOfLines={1}>
+              {item.restaurant.cuisine_types.slice(0, 3).join(' • ')}
+            </Text>
+          )}
+          {item.restaurant.rating && (
+            <View style={styles.ratingContainer}>
+              <Ionicons name="star" size={14} color={colors.warning} />
+              <Text style={styles.ratingText}>{item.restaurant.rating.toFixed(1)}</Text>
+            </View>
+          )}
+          {!item.restaurant.is_open && (
+            <View style={styles.closedBadge}>
+              <Text style={styles.closedText}>Closed</Text>
+            </View>
+          )}
+        </View>
+        
+        <TouchableOpacity 
+          style={styles.heartButton}
+          onPress={() => handleUnsaveRestaurant(item.restaurant_id, item.restaurant.name)}
+          disabled={isRemoving}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        >
+          {isRemoving ? (
+            <ActivityIndicator size="small" color={colors.red} />
+          ) : (
+            <Ionicons name="heart" size={22} color={colors.red} />
+          )}
+        </TouchableOpacity>
+      </TouchableOpacity>
+    );
+  };
+
+  // ============================================
+  // LOADING STATE
+  // ============================================
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Saved</Text>
+        </View>
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={colors.primary} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  // ============================================
+  // NOT AUTHENTICATED
+  // ============================================
+
+  if (!isAuthenticated) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top']}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Saved</Text>
+        </View>
+        {renderLoginPrompt()}
+      </SafeAreaView>
+    );
+  }
+
+  // ============================================
+  // MAIN RENDER
+  // ============================================
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -103,11 +317,23 @@ export default function SavedScreen() {
           renderItem={renderRestaurant}
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={onRefresh}
+              colors={[colors.primary]}
+              tintColor={colors.primary}
+            />
+          }
         />
       )}
     </SafeAreaView>
   );
 }
+
+// ============================================
+// STYLES
+// ============================================
 
 const styles = StyleSheet.create({
   container: {
@@ -130,6 +356,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.textSecondary,
     marginTop: 2,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   emptyContainer: {
     flex: 1,
@@ -165,9 +396,22 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.xxxl,
     borderRadius: borderRadius.lg,
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   exploreButtonText: {
     color: colors.white,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  secondaryButton: {
+    marginTop: spacing.md,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xxxl,
+  },
+  secondaryButtonText: {
+    color: colors.primary,
     fontSize: 16,
     fontWeight: '600',
   },
@@ -183,6 +427,9 @@ const styles = StyleSheet.create({
     padding: spacing.md,
     marginBottom: spacing.md,
     ...shadows.sm,
+  },
+  removingCard: {
+    opacity: 0.5,
   },
   cardImage: {
     width: 72,
@@ -220,9 +467,33 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.gray400,
   },
+  ratingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+    gap: 4,
+  },
+  ratingText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  closedBadge: {
+    marginTop: 4,
+    backgroundColor: colors.red + '15',
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: borderRadius.sm,
+    alignSelf: 'flex-start',
+  },
+  closedText: {
+    fontSize: 11,
+    color: colors.red,
+    fontWeight: '600',
+  },
   heartButton: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },

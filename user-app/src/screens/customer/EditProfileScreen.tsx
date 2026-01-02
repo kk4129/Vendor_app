@@ -1,6 +1,10 @@
 /**
  * Edit Profile Screen
  * Update user profile information
+ * 
+ * Backend endpoints:
+ * - GET /user/profile - Returns { user, restaurants_count, orders_count }
+ * - PUT /user/profile - Update name/email, returns { message, user }
  */
 
 import React, { useState, useEffect } from 'react';
@@ -22,6 +26,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { colors, spacing, borderRadius } from '../../styles/theme';
 import api from '../../services/api';
 
+// Matches backend UserResponse schema
 interface UserProfile {
   id: string;
   phone: string;
@@ -30,6 +35,8 @@ interface UserProfile {
   is_active: boolean;
   is_verified: boolean;
   loyalty_points: number;
+  created_at: string;
+  last_login_at?: string;
 }
 
 export default function EditProfileScreen() {
@@ -37,6 +44,8 @@ export default function EditProfileScreen() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [originalName, setOriginalName] = useState('');
+  const [originalEmail, setOriginalEmail] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; email?: string }>({});
@@ -47,13 +56,22 @@ export default function EditProfileScreen() {
 
   const fetchProfile = async () => {
     try {
+      // Backend returns { user, restaurants_count, orders_count }
       const data = await api.getProfile();
-      setName(data.name || '');
-      setEmail(data.email || '');
-      setPhone(data.phone);
-    } catch (err) {
+      const user = data.user;
+      
+      setName(user.name || '');
+      setEmail(user.email || '');
+      setPhone(user.phone);
+      
+      // Store original values to detect changes
+      setOriginalName(user.name || '');
+      setOriginalEmail(user.email || '');
+    } catch (err: any) {
       console.error('Failed to fetch profile:', err);
-      Alert.alert('Error', 'Failed to load profile');
+      Alert.alert('Error', 'Failed to load profile', [
+        { text: 'OK', onPress: () => navigation.goBack() }
+      ]);
     } finally {
       setIsLoading(false);
     }
@@ -62,7 +80,13 @@ export default function EditProfileScreen() {
   const validateForm = (): boolean => {
     const newErrors: { name?: string; email?: string } = {};
 
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    // Name validation (matching backend: 2-255 chars)
+    if (name.trim() && name.trim().length < 2) {
+      newErrors.name = 'Name must be at least 2 characters';
+    }
+
+    // Email validation (optional but must be valid if provided)
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       newErrors.email = 'Please enter a valid email address';
     }
 
@@ -70,24 +94,66 @@ export default function EditProfileScreen() {
     return Object.keys(newErrors).length === 0;
   };
 
+  const hasChanges = (): boolean => {
+    return name.trim() !== originalName || email.trim() !== originalEmail;
+  };
+
   const handleSave = async () => {
     if (!validateForm()) return;
+
+    if (!hasChanges()) {
+      navigation.goBack();
+      return;
+    }
 
     setIsSaving(true);
 
     try {
-      await api.updateProfile({
-        name: name.trim() || undefined,
-        email: email.trim() || undefined,
-      });
+      // Build update payload - only include changed fields
+      const updateData: { name?: string; email?: string } = {};
+      
+      if (name.trim() !== originalName) {
+        updateData.name = name.trim() || undefined;
+      }
+      
+      if (email.trim() !== originalEmail) {
+        updateData.email = email.trim() || undefined;
+      }
 
-      Alert.alert('Success', 'Profile updated successfully', [
+      // Backend returns { message, user }
+      const response = await api.updateProfile(updateData);
+
+      Alert.alert('Success', response.message || 'Profile updated successfully', [
         { text: 'OK', onPress: () => navigation.goBack() },
       ]);
     } catch (err: any) {
-      Alert.alert('Error', err.message || 'Failed to update profile');
+      const errorMessage = err.message || 'Failed to update profile';
+      
+      // Handle specific backend errors
+      if (errorMessage.includes('Email already')) {
+        setErrors({ email: 'Email already in use by another account' });
+      } else if (errorMessage.includes('No fields')) {
+        Alert.alert('Info', 'No changes to save');
+      } else {
+        Alert.alert('Error', errorMessage);
+      }
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleDiscard = () => {
+    if (hasChanges()) {
+      Alert.alert(
+        'Discard Changes',
+        'Are you sure you want to discard your changes?',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Discard', style: 'destructive', onPress: () => navigation.goBack() },
+        ]
+      );
+    } else {
+      navigation.goBack();
     }
   };
 
@@ -105,7 +171,7 @@ export default function EditProfileScreen() {
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => navigation.goBack()}
+          onPress={handleDiscard}
         >
           <Ionicons name="arrow-back" size={24} color={colors.textPrimary} />
         </TouchableOpacity>
@@ -149,15 +215,19 @@ export default function EditProfileScreen() {
                 placeholder="Enter your name"
                 placeholderTextColor={colors.gray400}
                 value={name}
-                onChangeText={setName}
+                onChangeText={(text) => {
+                  setName(text);
+                  if (errors.name) setErrors({ ...errors, name: undefined });
+                }}
                 autoCapitalize="words"
+                maxLength={255}
               />
               {errors.name && (
                 <Text style={styles.errorText}>{errors.name}</Text>
               )}
             </View>
 
-            {/* Phone Input (Disabled) */}
+            {/* Phone Input (Disabled - cannot be changed) */}
             <View style={styles.inputGroup}>
               <Text style={styles.label}>Phone Number</Text>
               <View style={styles.disabledInputContainer}>
@@ -181,23 +251,36 @@ export default function EditProfileScreen() {
                 placeholder="Enter your email"
                 placeholderTextColor={colors.gray400}
                 value={email}
-                onChangeText={setEmail}
+                onChangeText={(text) => {
+                  setEmail(text);
+                  if (errors.email) setErrors({ ...errors, email: undefined });
+                }}
                 keyboardType="email-address"
                 autoCapitalize="none"
+                autoCorrect={false}
               />
               {errors.email && (
                 <Text style={styles.errorText}>{errors.email}</Text>
               )}
+              <Text style={styles.helperText}>
+                Used for order confirmations and updates
+              </Text>
             </View>
           </View>
         </ScrollView>
 
-        {/* Save Button */}
+        {/* Bottom Section */}
         <View style={styles.bottomSection}>
+          {hasChanges() && (
+            <Text style={styles.unsavedText}>You have unsaved changes</Text>
+          )}
           <TouchableOpacity
-            style={[styles.saveButton, isSaving && styles.disabledButton]}
+            style={[
+              styles.saveButton, 
+              (isSaving || !hasChanges()) && styles.disabledButton
+            ]}
             onPress={handleSave}
-            disabled={isSaving}
+            disabled={isSaving || !hasChanges()}
           >
             {isSaving ? (
               <ActivityIndicator color={colors.white} />
@@ -338,6 +421,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
+  unsavedText: {
+    fontSize: 12,
+    color: colors.orange,
+    textAlign: 'center',
+    marginBottom: spacing.sm,
+  },
   saveButton: {
     backgroundColor: colors.primary,
     paddingVertical: spacing.md,
@@ -345,7 +434,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   disabledButton: {
-    opacity: 0.7,
+    backgroundColor: colors.gray300,
   },
   saveButtonText: {
     color: colors.white,

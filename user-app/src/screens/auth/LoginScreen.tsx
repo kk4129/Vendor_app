@@ -1,6 +1,12 @@
 /**
  * Login Screen
- * Phone or Email based OTP login
+ * Phone-based OTP login
+ * 
+ * Backend Flow:
+ * 1. POST /user/login - Sends phone → Backend sends OTP
+ * 2. Navigate to OTP screen for verification
+ * 
+ * Note: Email login requires separate backend endpoints not in current user router
  */
 
 import React, { useState } from 'react';
@@ -38,7 +44,8 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
 
   const validatePhone = (value: string): boolean => {
     const cleaned = value.replace(/\D/g, '');
-    return cleaned.length === 10;
+    // Indian mobile: 10 digits starting with 6/7/8/9
+    return cleaned.length === 10 && /^[6-9]/.test(cleaned);
   };
 
   const validateEmail = (value: string): boolean => {
@@ -65,15 +72,51 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
 
     try {
       if (loginMethod === 'phone') {
-        const formattedPhone = phone.startsWith('+91') ? phone : `+91${phone.replace(/\D/g, '')}`;
+        // Format phone with country code
+        const formattedPhone = phone.startsWith('+91') 
+          ? phone 
+          : `+91${phone.replace(/\D/g, '')}`;
+        
+        // Call login endpoint - sends OTP to registered phone
         await api.sendOtp(formattedPhone);
-        navigation.navigate('OtpVerification', { phone: formattedPhone, isNewUser: false });
+        
+        // Navigate to OTP verification
+        // isNewUser: false tells OTP screen to call verify-login
+        navigation.navigate('OtpVerification', { 
+          phone: formattedPhone, 
+          isNewUser: false 
+        });
       } else {
-        await api.sendEmailOtp(email);
-        navigation.navigate('OtpVerification', { email, isNewUser: false });
+        // Email login - requires backend support
+        try {
+          await api.sendEmailOtp(email);
+          navigation.navigate('OtpVerification', { 
+            email, 
+            isNewUser: false 
+          });
+        } catch (emailErr: any) {
+          // If email endpoint not supported, show helpful message
+          if (emailErr.message.includes('404') || emailErr.message.includes('Not Found')) {
+            setError('Email login is not currently supported. Please use phone number.');
+          } else {
+            throw emailErr;
+          }
+        }
       }
     } catch (err: any) {
-      setError(err.message || 'Failed to send OTP. Please try again.');
+      const errorMessage = err.message || 'Failed to send OTP. Please try again.';
+      
+      // Handle specific backend errors
+      if (errorMessage.includes('not registered')) {
+        setError('Phone number not registered. Please signup first.');
+      } else if (errorMessage.includes('deactivated')) {
+        setError('Account is deactivated. Please contact support.');
+      } else if (errorMessage.includes('wait')) {
+        // Rate limit error - extract seconds if possible
+        setError(errorMessage);
+      } else {
+        setError(errorMessage);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -87,6 +130,8 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
     if (cleaned.length <= 6) return `${cleaned.slice(0, 3)} ${cleaned.slice(3)}`;
     return `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)} ${cleaned.slice(6, 10)}`;
   };
+
+  const isValid = loginMethod === 'phone' ? validatePhone(phone) : validateEmail(email);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -121,7 +166,10 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
           <View style={styles.tabContainer}>
             <TouchableOpacity
               style={[styles.tab, loginMethod === 'phone' && styles.activeTab]}
-              onPress={() => setLoginMethod('phone')}
+              onPress={() => {
+                setLoginMethod('phone');
+                setError('');
+              }}
             >
               <Ionicons
                 name="call"
@@ -134,7 +182,10 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
             </TouchableOpacity>
             <TouchableOpacity
               style={[styles.tab, loginMethod === 'email' && styles.activeTab]}
-              onPress={() => setLoginMethod('email')}
+              onPress={() => {
+                setLoginMethod('email');
+                setError('');
+              }}
             >
               <Ionicons
                 name="mail"
@@ -150,7 +201,7 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
           {/* Input Field */}
           <View style={styles.inputSection}>
             {loginMethod === 'phone' ? (
-              <View style={styles.phoneInputContainer}>
+              <View style={[styles.phoneInputContainer, error && styles.inputError]}>
                 <View style={styles.countryCode}>
                   <Text style={styles.countryCodeText}>+91</Text>
                 </View>
@@ -160,19 +211,25 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
                   placeholderTextColor={colors.gray400}
                   keyboardType="phone-pad"
                   value={formatPhoneInput(phone)}
-                  onChangeText={(text) => setPhone(text.replace(/\D/g, ''))}
+                  onChangeText={(text) => {
+                    setPhone(text.replace(/\D/g, ''));
+                    setError('');
+                  }}
                   maxLength={12}
                 />
               </View>
             ) : (
               <TextInput
-                style={styles.emailInput}
+                style={[styles.emailInput, error && styles.inputError]}
                 placeholder="Enter your email"
                 placeholderTextColor={colors.gray400}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 value={email}
-                onChangeText={setEmail}
+                onChangeText={(text) => {
+                  setEmail(text);
+                  setError('');
+                }}
               />
             )}
 
@@ -183,14 +240,10 @@ export default function LoginScreen({ navigation, onAuthSuccess }: Props) {
           <TouchableOpacity
             style={[
               styles.continueButton,
-              (loginMethod === 'phone' ? !validatePhone(phone) : !validateEmail(email)) &&
-                styles.disabledButton,
+              !isValid && styles.disabledButton,
             ]}
             onPress={handleSendOtp}
-            disabled={
-              isLoading ||
-              (loginMethod === 'phone' ? !validatePhone(phone) : !validateEmail(email))
-            }
+            disabled={isLoading || !isValid}
             activeOpacity={0.8}
           >
             {isLoading ? (
@@ -321,6 +374,9 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.lg,
     fontSize: 16,
     color: colors.textPrimary,
+  },
+  inputError: {
+    borderColor: colors.error,
   },
   errorText: {
     color: colors.error,

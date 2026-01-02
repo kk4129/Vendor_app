@@ -11,7 +11,7 @@ import uuid
 from sqlalchemy.exc import IntegrityError
 
 from app.db.session import get_db
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_user, get_current_restaurant
 from app.models.user import User
 from app.models.table_management import Table, TableSession, Reservation
 from app.schemas.table_management import (
@@ -35,7 +35,7 @@ router = APIRouter()
 async def create_table(
     table: TableCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Create a new table"""
     try:
@@ -60,7 +60,7 @@ async def get_tables(
     floor: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get all tables for a restaurant"""
     query = select(Table).where(
@@ -84,7 +84,7 @@ async def get_tables(
 async def get_table(
     table_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get single table"""
     result = await db.execute(
@@ -103,7 +103,7 @@ async def update_table(
     table_id: uuid.UUID,
     table_update: TableUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Update table"""
     result = await db.execute(
@@ -127,7 +127,7 @@ async def update_table(
 async def delete_table(
     table_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Delete table"""
     result = await db.execute(
@@ -148,7 +148,7 @@ async def update_table_position(
     table_id: uuid.UUID,
     position: TablePositionUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Update table visual position"""
     result = await db.execute(
@@ -172,7 +172,7 @@ async def update_table_status(
     table_id: uuid.UUID,
     status_update: TableStatusUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Update table status"""
     result = await db.execute(
@@ -201,7 +201,7 @@ async def get_available_tables(
     restaurant_id: uuid.UUID,
     guest_count: Optional[int] = Query(None, ge=1),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get available tables, optionally filtered by capacity"""
     query = select(Table).where(
@@ -228,7 +228,7 @@ async def get_available_tables(
 async def start_session(
     session_data: SessionStart,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Seat customers (start session)"""
     # Get table
@@ -267,7 +267,7 @@ async def complete_session(
     session_id: uuid.UUID,
     completion: SessionComplete,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Complete session (payment done)"""
     result = await db.execute(
@@ -309,7 +309,7 @@ async def complete_session(
 async def get_active_sessions(
     restaurant_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get all active sessions"""
     result = await db.execute(
@@ -328,7 +328,7 @@ async def get_active_sessions(
 async def get_session(
     session_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get session details"""
     result = await db.execute(
@@ -350,7 +350,7 @@ async def get_session(
 async def create_reservation(
     reservation: ReservationCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Create reservation"""
     new_reservation = Reservation(**reservation.model_dump())
@@ -366,7 +366,7 @@ async def get_reservations(
     status: Optional[str] = Query(None),
     date: Optional[date] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get reservations"""
     query = select(Reservation).where(Reservation.restaurant_id == restaurant_id)
@@ -392,7 +392,7 @@ async def get_reservations(
 async def get_todays_reservations(
     restaurant_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get today's reservations"""
     today = date.today()
@@ -418,7 +418,7 @@ async def update_reservation(
     reservation_id: uuid.UUID,
     reservation_update: ReservationUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Update reservation"""
     result = await db.execute(
@@ -442,7 +442,7 @@ async def update_reservation(
 async def cancel_reservation(
     reservation_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Cancel reservation"""
     result = await db.execute(
@@ -462,7 +462,7 @@ async def cancel_reservation(
 async def mark_reservation_seated(
     reservation_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Mark reservation as seated"""
     result = await db.execute(
@@ -487,7 +487,7 @@ async def mark_reservation_seated(
 async def get_table_dashboard(
     restaurant_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get table management dashboard"""
     # Get all tables
@@ -584,7 +584,7 @@ Location: app/routers/table_management.py
 async def create_floor(
     floor: FloorCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Create a new floor"""
     # Check if floor name already exists for this restaurant
@@ -631,7 +631,7 @@ async def get_floors(
     restaurant_id: uuid.UUID,
     include_inactive: bool = Query(False),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get all floors for a restaurant with table counts"""
     query = select(Floor).where(Floor.restaurant_id == restaurant_id)
@@ -680,7 +680,7 @@ async def get_floors(
 async def get_floor(
     floor_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get single floor"""
     result = await db.execute(
@@ -699,7 +699,7 @@ async def update_floor(
     floor_id: uuid.UUID,
     floor_update: FloorUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Update floor"""
     result = await db.execute(
@@ -756,7 +756,7 @@ async def delete_floor(
     floor_id: uuid.UUID,
     delete_tables: bool = Query(False, description="Also delete all tables on this floor"),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Delete floor. Optionally delete all tables on this floor."""
     result = await db.execute(
@@ -805,7 +805,7 @@ async def delete_floor(
 async def get_floor_names(
     restaurant_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_restaurant)
 ):
     """Get list of floor names for dropdown"""
     result = await db.execute(

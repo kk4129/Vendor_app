@@ -139,7 +139,13 @@ class Order(BaseModel):
         foreign_keys=[table_id],
         lazy="select"
     )
-    
+    # Payment relationship (Razorpay)
+    payment = relationship(
+    "Payment",
+    back_populates="order",
+    uselist=False,
+    lazy="select"
+    )
     def __repr__(self):
         return f"<Order(number={self.order_number}, total={self.total_amount})>"
 

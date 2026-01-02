@@ -16,15 +16,13 @@ from app.schemas.restaurant import RestaurantCreate, RestaurantUpdate
 
 async def create_restaurant(
     data: RestaurantCreate,
-    owner: User,
     db: AsyncSession
 ) -> Restaurant:
     """
     Create a new restaurant.
     
     Args:
-        data: Restaurant data
-        owner: Restaurant owner (current user)
+        data: Restaurant data (includes vendor_id as owner)
         db: Database session
     
     Returns:
@@ -44,7 +42,7 @@ async def create_restaurant(
     
     # Create restaurant
     restaurant = Restaurant(
-        owner_id=owner.id,
+        owner_id=data.vendor_id,  # Use vendor_id from payload
         name=data.name,
         slug=slug,
         description=data.description,

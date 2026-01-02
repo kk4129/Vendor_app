@@ -116,6 +116,8 @@ class Restaurant(BaseModel):
     tables = relationship("Table", back_populates="restaurant")
     floors = relationship("Floor", back_populates="restaurant", cascade="all, delete-orphan")
 
+    saved_by_users = relationship("SavedRestaurant", back_populates="restaurant", cascade="all, delete-orphan")
+    
     # Loyalty relationships
     loyalty_transactions = relationship(
         "LoyaltyTransaction",
