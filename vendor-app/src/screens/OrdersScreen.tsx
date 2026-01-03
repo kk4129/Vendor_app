@@ -74,7 +74,7 @@ const ORDER_SOURCE_CONFIG = {
   zomato: { icon: 'logo-z' as keyof typeof Ionicons.glyphMap, color: '#E23744', label: 'Zomato' },
   swiggy: { icon: 'fast-food' as keyof typeof Ionicons.glyphMap, color: '#FC8019', label: 'Swiggy' },
   platform: { icon: 'globe' as keyof typeof Ionicons.glyphMap, color: '#8B5CF6', label: 'Platform' },
-  online: { icon: 'globe' as keyof typeof Ionicons.glyphMap, color: '#8B5CF6', label: 'Online' },
+  app: { icon: 'globe' as keyof typeof Ionicons.glyphMap, color: '#8B5CF6', label: 'Online' },
   pos: { icon: 'desktop' as keyof typeof Ionicons.glyphMap, color: '#059669', label: 'POS' },
   manual: { icon: 'create' as keyof typeof Ionicons.glyphMap, color: '#059669', label: 'Manual' },
 };
@@ -82,12 +82,12 @@ const ORDER_SOURCE_CONFIG = {
 // Helper function to determine if order is online or offline
 const getOrderSourceType = (order: Order): OrderSource => {
   const source = order.order_source?.toLowerCase();
-  
+
   // Online sources: zomato, swiggy, platform, online, or any web-based source
-  if (source === 'zomato' || source === 'swiggy' || source === 'platform' || source === 'online' || source === 'web') {
+  if (source === 'zomato' || source === 'swiggy' || source === 'platform' || source === 'online' || source === 'web' || source === 'app') {
     return 'online';
   }
-  
+
   // Offline sources: pos, manual, or null (default for dine-in/takeaway)
   return 'offline';
 };
@@ -103,11 +103,11 @@ const calculateOrderTotal = (order: Order): number => {
   if (!order.items || order.items.length === 0) {
     return order.total_amount || 0;
   }
-  
+
   const subtotal = order.items
     .filter((item: any) => item.status !== 'cancelled')
     .reduce((sum: number, item: any) => sum + (item.total_price || 0), 0);
-  
+
   return subtotal * 1.18;
 };
 
@@ -251,19 +251,19 @@ const confirmModalStyles = StyleSheet.create({
 
 export default function OrdersScreen({ navigation }: any) {
   const { width: screenWidth } = useWindowDimensions();
-  
+
   // Responsive breakpoints
   const isMobile = screenWidth < 768;
   const isTablet = screenWidth >= 768 && screenWidth < 1024;
   const isDesktop = screenWidth >= 1024;
-  
+
   // Calculate number of columns
   const [filter, setFilter] = useState<FilterType>('all');
   const isKitchenMode = filter === 'kitchen';
-  const numColumns = isKitchenMode 
+  const numColumns = isKitchenMode
     ? (isMobile ? 1 : isTablet ? 3 : 4)
     : (isMobile ? 1 : isTablet ? 2 : 3);
-  
+
   const [orders, setOrders] = useState<Order[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -271,14 +271,14 @@ export default function OrdersScreen({ navigation }: any) {
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
   const [expandedOrders, setExpandedOrders] = useState<Set<string>>(new Set());
-  
+
   // Auto-refresh timer for kitchen mode
   const kitchenRefreshTimer = useRef<NodeJS.Timeout | null>(null);
   const [lastRefreshTime, setLastRefreshTime] = useState<Date>(new Date());
-  
+
   // Toast state
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  
+
   // Confirmation modal state
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({
     visible: false,
@@ -286,7 +286,7 @@ export default function OrdersScreen({ navigation }: any) {
     message: '',
     confirmText: 'Confirm',
     confirmColor: '#EF4444',
-    onConfirm: () => {},
+    onConfirm: () => { },
     isLoading: false,
   });
 
@@ -327,12 +327,12 @@ export default function OrdersScreen({ navigation }: any) {
       if (orders.length > 0) {
         setExpandedOrders(new Set(orders.map(o => o.id)));
       }
-      
+
       kitchenRefreshTimer.current = setInterval(() => {
         loadOrders();
         setLastRefreshTime(new Date());
       }, KITCHEN_REFRESH_INTERVAL);
-      
+
       return () => {
         if (kitchenRefreshTimer.current) {
           clearInterval(kitchenRefreshTimer.current);
@@ -340,7 +340,7 @@ export default function OrdersScreen({ navigation }: any) {
       };
     } else {
       setExpandedOrders(new Set());
-      
+
       if (kitchenRefreshTimer.current) {
         clearInterval(kitchenRefreshTimer.current);
       }
@@ -350,21 +350,21 @@ export default function OrdersScreen({ navigation }: any) {
   const loadOrders = useCallback(async () => {
     try {
       if (!refreshing && !isKitchenMode) setLoading(true);
-      
+
       const restaurantRes = await restaurantAPI.getMyRestaurants();
       if (restaurantRes.data && restaurantRes.data.length > 0) {
         const rest = restaurantRes.data[0];
         setRestaurantId(rest.id);
         const ordersRes = await orderAPI.getRestaurantOrders(rest.id);
         let allOrders = ordersRes.data || [];
-        
+
         // Process orders
         allOrders = allOrders.map((order: Order) => ({
           ...order,
           items: (order.items || []).map((item: any, idx: number) => {
             const itemId = item.id ? String(item.id) : `${order.id}-item-${idx}`;
             const itemStatus = item.status || 'pending';
-            
+
             return {
               ...item,
               id: itemId,
@@ -372,12 +372,12 @@ export default function OrdersScreen({ navigation }: any) {
             };
           }),
         }));
-        
+
         // Sort by created_at (newest first)
-        allOrders.sort((a: Order, b: Order) => 
+        allOrders.sort((a: Order, b: Order) =>
           new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
         );
-        
+
         // Apply filter
         if (filter === 'online') {
           // Show only online orders
@@ -391,30 +391,30 @@ export default function OrdersScreen({ navigation }: any) {
           );
         } else if (filter === 'kitchen') {
           allOrders = allOrders.filter((o: Order) => {
-            const hasKitchenItems = o.items?.some((item: any) => 
+            const hasKitchenItems = o.items?.some((item: any) =>
               ['accepted', 'preparing'].includes(item.status)
             );
-            const hasPendingItems = o.items?.some((item: any) => 
+            const hasPendingItems = o.items?.some((item: any) =>
               item.status === 'pending'
             );
             return hasKitchenItems || (hasPendingItems && o.status !== 'cancelled');
           });
-          
+
           allOrders.sort((a: Order, b: Order) => {
             const getOrderUrgency = (order: Order) => {
               const hasPreparingItems = order.items?.some((item: any) => item.status === 'preparing');
               const hasAcceptedItems = order.items?.some((item: any) => item.status === 'accepted');
-              
+
               if (hasPreparingItems) return 3;
               if (hasAcceptedItems) return 2;
               return 1;
             };
-            
+
             const urgencyA = getOrderUrgency(a);
             const urgencyB = getOrderUrgency(b);
-            
+
             if (urgencyA !== urgencyB) return urgencyB - urgencyA;
-            
+
             return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
           });
         } else if (filter === 'today') {
@@ -423,11 +423,11 @@ export default function OrdersScreen({ navigation }: any) {
             o.created_at?.startsWith(today)
           );
         } else if (filter === 'completed') {
-          allOrders = allOrders.filter((o: Order) => 
+          allOrders = allOrders.filter((o: Order) =>
             ['completed', 'cancelled'].includes(o.status)
           );
         }
-        
+
         console.log(`Loaded ${allOrders.length} orders for filter: ${filter}`);
         setOrders(allOrders);
       }
@@ -454,7 +454,7 @@ export default function OrdersScreen({ navigation }: any) {
 
   const toggleOrderExpanded = useCallback((orderId: string) => {
     if (isKitchenMode) return;
-    
+
     setExpandedOrders(prev => {
       const newSet = new Set(prev);
       if (newSet.has(orderId)) {
@@ -502,10 +502,10 @@ export default function OrdersScreen({ navigation }: any) {
   // Update individual item status (keeping existing)
   const updateItemStatus = useCallback(async (orderId: string, itemId: string, newStatus: ItemStatus) => {
     console.log('Updating item status:', { orderId, itemId, newStatus });
-    
+
     try {
       setUpdatingItemId(itemId);
-      
+
       if (newStatus === 'cancelled' && !isKitchenMode) {
         return new Promise<void>((resolve) => {
           showConfirmModal(
@@ -535,16 +535,16 @@ export default function OrdersScreen({ navigation }: any) {
           setUpdatingItemId(null);
         });
       }
-      
+
       const response = await orderAPI.updateItemStatus(orderId, itemId, newStatus);
-      
+
       if (response.success) {
         await loadOrders();
         if (!isKitchenMode) {
           showToast(`Item marked as ${newStatus}`, 'success');
         }
       }
-      
+
     } catch (error: any) {
       if (!isKitchenMode) {
         showToast(error.response?.data?.detail || 'Failed to update item status', 'error');
@@ -630,11 +630,11 @@ export default function OrdersScreen({ navigation }: any) {
     const created = new Date(createdAt);
     const now = new Date();
     const diffMinutes = Math.floor((now.getTime() - created.getTime()) / 60000);
-    
+
     if (diffMinutes < 1) return 'Just now';
     if (diffMinutes === 1) return '1 min';
     if (diffMinutes < 60) return `${diffMinutes} mins`;
-    
+
     const hours = Math.floor(diffMinutes / 60);
     const mins = diffMinutes % 60;
     if (hours === 1 && mins === 0) return '1 hour';
@@ -654,7 +654,7 @@ export default function OrdersScreen({ navigation }: any) {
 
     return (
       <View key={item.id} style={[
-        styles.itemRow, 
+        styles.itemRow,
         isCancelled && styles.itemRowCancelled,
         needsAction && styles.itemRowHighlight
       ]}>
@@ -770,10 +770,10 @@ export default function OrdersScreen({ navigation }: any) {
     const isExpanded = expandedOrders.has(order.id);
     const isOnlineOrder = getOrderSourceType(order) === 'online';
     const sourceInfo = getOrderSourceInfo(order);
-    
+
     const isTakeaway = order.order_type === 'takeaway' || order.order_type === 'delivery';
     const isDineIn = order.order_type === 'dine_in';
-    
+
     const itemCounts = {
       pending: 0,
       accepted: 0,
@@ -805,10 +805,10 @@ export default function OrdersScreen({ navigation }: any) {
       >
         {/* Online/Offline Badge - NEW */}
         <View style={[styles.orderSourceBadge, isOnlineOrder ? styles.onlineBadge : styles.offlineBadge]}>
-          <Ionicons 
-            name={isOnlineOrder ? 'globe' : 'business'} 
-            size={12} 
-            color="#fff" 
+          <Ionicons
+            name={isOnlineOrder ? 'globe' : 'business'}
+            size={12}
+            color="#fff"
           />
           <Text style={styles.orderSourceText}>
             {isOnlineOrder ? 'ONLINE' : 'OFFLINE'}
@@ -842,7 +842,7 @@ export default function OrdersScreen({ navigation }: any) {
         )}
 
         {/* Card Header */}
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.cardHeader}
           onPress={() => toggleOrderExpanded(order.id)}
           activeOpacity={isKitchenMode ? 1 : 0.7}
@@ -854,10 +854,10 @@ export default function OrdersScreen({ navigation }: any) {
                 #{order.order_number}
               </Text>
               {!isKitchenMode && (
-                <Ionicons 
-                  name={isExpanded ? 'chevron-up' : 'chevron-down'} 
-                  size={18} 
-                  color={colors.blackLight} 
+                <Ionicons
+                  name={isExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={18}
+                  color={colors.blackLight}
                 />
               )}
             </View>
@@ -870,10 +870,10 @@ export default function OrdersScreen({ navigation }: any) {
           </View>
           {!isKitchenMode && (
             <View style={[styles.statusBadge, { backgroundColor: statusColor + '15' }]}>
-              <Ionicons 
-                name={getStatusIcon(order.status)} 
-                size={14} 
-                color={statusColor} 
+              <Ionicons
+                name={getStatusIcon(order.status)}
+                size={14}
+                color={statusColor}
               />
               <Text style={[styles.statusText, { color: statusColor }]}>
                 {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
@@ -922,14 +922,14 @@ export default function OrdersScreen({ navigation }: any) {
 
         {/* Items Summary (collapsed view) */}
         {!isKitchenMode && !isExpanded && (
-          <TouchableOpacity 
+          <TouchableOpacity
             style={styles.itemsSummary}
             onPress={() => toggleOrderExpanded(order.id)}
             activeOpacity={0.7}
           >
             <View style={styles.itemsSummaryHeader}>
               <Text style={styles.itemsCount}>
-                {activeItems} item{activeItems !== 1 ? 's' : ''} 
+                {activeItems} item{activeItems !== 1 ? 's' : ''}
                 <Text style={styles.tapToExpand}> (tap to expand)</Text>
               </Text>
               <View style={styles.itemStatusSummary}>
@@ -994,10 +994,10 @@ export default function OrdersScreen({ navigation }: any) {
               styles.paymentBadge,
               order.payment_status === 'paid' ? styles.paymentPaid : styles.paymentPending
             ]}>
-              <Ionicons 
-                name={order.payment_status === 'paid' ? 'checkmark-circle' : 'time'} 
-                size={12} 
-                color={order.payment_status === 'paid' ? '#10B981' : '#F59E0B'} 
+              <Ionicons
+                name={order.payment_status === 'paid' ? 'checkmark-circle' : 'time'}
+                size={12}
+                color={order.payment_status === 'paid' ? '#10B981' : '#F59E0B'}
               />
               <Text style={[
                 styles.paymentText,
@@ -1078,7 +1078,7 @@ export default function OrdersScreen({ navigation }: any) {
   // Group orders into rows for grid layout
   const orderRows = useMemo(() => {
     if (numColumns === 1) return orders.map(order => [order]);
-    
+
     const rows: Order[][] = [];
     for (let i = 0; i < orders.length; i += numColumns) {
       rows.push(orders.slice(i, i + numColumns));
@@ -1089,17 +1089,17 @@ export default function OrdersScreen({ navigation }: any) {
   // Count orders by status for filter badges
   const orderCounts = useMemo(() => {
     const allOrders = orders;
-    const counts = { 
-      all: allOrders.length, 
+    const counts = {
+      all: allOrders.length,
       online: 0,
       offline: 0,
-      live: 0, 
+      live: 0,
       kitchen: 0,
-      today: 0, 
-      completed: 0 
+      today: 0,
+      completed: 0
     };
     const today = new Date().toISOString().split('T')[0];
-    
+
     allOrders.forEach(order => {
       // Count online/offline
       if (getOrderSourceType(order) === 'online') {
@@ -1107,21 +1107,21 @@ export default function OrdersScreen({ navigation }: any) {
       } else {
         counts.offline++;
       }
-      
+
       if (['pending', 'accepted', 'preparing', 'ready'].includes(order.status)) {
         counts.live++;
       }
-      
-      const hasKitchenItems = order.items?.some((item: any) => 
+
+      const hasKitchenItems = order.items?.some((item: any) =>
         ['accepted', 'preparing'].includes(item.status)
       );
-      const hasPendingItems = order.items?.some((item: any) => 
+      const hasPendingItems = order.items?.some((item: any) =>
         item.status === 'pending'
       );
       if (hasKitchenItems || (hasPendingItems && order.status !== 'cancelled')) {
         counts.kitchen++;
       }
-      
+
       if (order.created_at?.startsWith(today)) {
         counts.today++;
       }
@@ -1129,7 +1129,7 @@ export default function OrdersScreen({ navigation }: any) {
         counts.completed++;
       }
     });
-    
+
     return counts;
   }, [orders]);
 
@@ -1173,30 +1173,30 @@ export default function OrdersScreen({ navigation }: any) {
             </View>
           </View>
         )}
-        <TouchableOpacity 
+        <TouchableOpacity
           style={styles.refreshButton}
           onPress={onRefresh}
           disabled={refreshing}
         >
-          <Ionicons 
-            name="refresh" 
-            size={22} 
-            color={refreshing ? colors.blackLight : (isKitchenMode ? '#059669' : colors.black)} 
+          <Ionicons
+            name="refresh"
+            size={22}
+            color={refreshing ? colors.blackLight : (isKitchenMode ? '#059669' : colors.black)}
           />
         </TouchableOpacity>
       </View>
 
       {/* Filter Tabs */}
       <View style={[styles.filterContainer, isKitchenMode && styles.filterContainerKitchen]}>
-        <ScrollView 
-          horizontal 
+        <ScrollView
+          horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterScroll}
         >
           {FILTER_OPTIONS.map((f) => {
             const count = orderCounts[f.key as keyof typeof orderCounts];
             const isActive = filter === f.key;
-            
+
             return (
               <TouchableOpacity
                 key={f.key}
@@ -1209,17 +1209,17 @@ export default function OrdersScreen({ navigation }: any) {
                 ]}
                 onPress={() => setFilter(f.key)}
               >
-                <Ionicons 
-                  name={f.icon} 
-                  size={16} 
-                  color={isActive ? colors.white : (f.color || colors.blackLight)} 
+                <Ionicons
+                  name={f.icon}
+                  size={16}
+                  color={isActive ? colors.white : (f.color || colors.blackLight)}
                 />
                 <Text style={[styles.filterText, isActive && styles.filterTextActive]}>
                   {f.label}
                 </Text>
                 {((f.key === 'online' || f.key === 'offline' || f.key === 'live' || f.key === 'kitchen') && count > 0) && (
                   <View style={[
-                    styles.filterBadge, 
+                    styles.filterBadge,
                     isActive && styles.filterBadgeActive,
                     f.key === 'kitchen' && !isActive && styles.filterBadgeKitchen,
                     f.key === 'online' && !isActive && styles.filterBadgeOnline,
@@ -1247,8 +1247,8 @@ export default function OrdersScreen({ navigation }: any) {
           style={styles.scrollView}
           contentContainerStyle={[styles.scrollContent, isKitchenMode && styles.scrollContentKitchen]}
           refreshControl={
-            <RefreshControl 
-              refreshing={refreshing} 
+            <RefreshControl
+              refreshing={refreshing}
               onRefresh={onRefresh}
               colors={[isKitchenMode ? '#059669' : colors.blue]}
               tintColor={isKitchenMode ? '#059669' : colors.blue}
@@ -1259,10 +1259,10 @@ export default function OrdersScreen({ navigation }: any) {
           {orders.length === 0 ? (
             <View style={styles.emptyState}>
               <View style={[styles.emptyIconContainer, isKitchenMode && styles.emptyIconKitchen]}>
-                <Ionicons 
-                  name={isKitchenMode ? 'restaurant-outline' : 'receipt-outline'} 
-                  size={64} 
-                  color={isKitchenMode ? '#059669' : colors.blackLight} 
+                <Ionicons
+                  name={isKitchenMode ? 'restaurant-outline' : 'receipt-outline'}
+                  size={64}
+                  color={isKitchenMode ? '#059669' : colors.blackLight}
                 />
               </View>
               <Text style={styles.emptyStateTitle}>
@@ -1272,16 +1272,16 @@ export default function OrdersScreen({ navigation }: any) {
                 {filter === 'online'
                   ? 'No online orders at the moment'
                   : filter === 'offline'
-                  ? 'No offline orders at the moment'
-                  : filter === 'live'
-                  ? 'No active orders at the moment'
-                  : filter === 'kitchen'
-                  ? 'All orders are ready or served'
-                  : filter === 'today'
-                  ? 'No orders placed today yet'
-                  : filter === 'completed'
-                  ? 'No completed orders'
-                  : 'Orders will appear here'}
+                    ? 'No offline orders at the moment'
+                    : filter === 'live'
+                      ? 'No active orders at the moment'
+                      : filter === 'kitchen'
+                        ? 'All orders are ready or served'
+                        : filter === 'today'
+                          ? 'No orders placed today yet'
+                          : filter === 'completed'
+                            ? 'No completed orders'
+                            : 'Orders will appear here'}
               </Text>
               {!isKitchenMode && (
                 <TouchableOpacity style={styles.refreshEmptyButton} onPress={onRefresh}>
@@ -1299,7 +1299,7 @@ export default function OrdersScreen({ navigation }: any) {
                   {filter !== 'all' && ` (${filter})`}
                 </Text>
               )}
-              
+
               {/* Kitchen mode stats */}
               {isKitchenMode && (
                 <View style={styles.kitchenActiveOrders}>
@@ -1310,7 +1310,7 @@ export default function OrdersScreen({ navigation }: any) {
                     </View>
                     <View style={styles.kitchenStat}>
                       <Text style={styles.kitchenStatCount}>
-                        {orders.reduce((sum, order) => 
+                        {orders.reduce((sum, order) =>
                           sum + (order.items?.filter((i: any) => i.status === 'preparing').length || 0), 0
                         )}
                       </Text>
@@ -1318,7 +1318,7 @@ export default function OrdersScreen({ navigation }: any) {
                     </View>
                     <View style={styles.kitchenStat}>
                       <Text style={styles.kitchenStatCount}>
-                        {orders.reduce((sum, order) => 
+                        {orders.reduce((sum, order) =>
                           sum + (order.items?.filter((i: any) => i.status === 'accepted').length || 0), 0
                         )}
                       </Text>
@@ -1327,7 +1327,7 @@ export default function OrdersScreen({ navigation }: any) {
                   </View>
                 </View>
               )}
-              
+
               {/* Grid/List of orders */}
               {numColumns === 1 ? (
                 orders.map((order, index) => renderOrderCard(order, index))
@@ -1369,7 +1369,7 @@ const createStyles = (
 
   return StyleSheet.create({
     // ... keep all existing styles ...
-    
+
     // Container styles
     container: {
       flex: 1,
@@ -1485,7 +1485,7 @@ const createStyles = (
     },
 
     // ... rest of the existing styles (keep all of them) ...
-    
+
     // Filters
     filterContainer: {
       backgroundColor: colors.white,
@@ -1551,7 +1551,7 @@ const createStyles = (
 
     // Keep all other existing styles as is...
     // (Kitchen Stats, Loading, Scroll, Results, Grid, Order Card, etc.)
-    
+
     // Kitchen Stats
     kitchenActiveOrders: {
       backgroundColor: '#2a2a2a',

@@ -14,9 +14,9 @@ import {
   AddressDeleteResponse,
   SetDefaultAddressResponse,
 } from './addressTypes';
-
+import { API_CONFIG } from '../config/api';
 // Use the same base URL and token key as main api.ts
-const API_BASE_URL = 'http://localhost:8000/api/v1';
+const API_BASE_URL = '' + API_CONFIG.BASE_URL;
 const ACCESS_TOKEN_KEY = 'customer_access_token';
 
 class AddressApiService {

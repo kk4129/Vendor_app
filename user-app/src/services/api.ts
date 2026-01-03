@@ -18,12 +18,12 @@ import {
   OrderListResponse,
   CartAddon,
 } from './cartTypes';
-
+import { API_CONFIG } from '../config/api';
 // ============================================
 // CONFIGURATION
 // ============================================
 
-const API_BASE_URL = 'http://localhost:8000/api/v1'; // Replace with your actual API URL
+const API_BASE_URL = ''+ API_CONFIG.BASE_URL; // Replace with your actual API URL
 
 // Storage keys - MUST match AuthContext.tsx
 const ACCESS_TOKEN_KEY = 'customer_access_token';

@@ -5,7 +5,7 @@
 
 export const API_CONFIG = {
   BASE_URL: __DEV__
-    ? 'http://127.0.0.1:8000/api/v1'  // ← Your WiFi IP
+    ? 'https://webcast-personally-investigation-bacterial.trycloudflare.com/api/v1'  // ← Your WiFi IP
     : 'https://api.shopinstreet.com/api/v1',
   TIMEOUT: 10000,
 };
