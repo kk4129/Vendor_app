@@ -74,7 +74,7 @@ const ORDER_SOURCE_CONFIG = {
   zomato: { icon: 'logo-z' as keyof typeof Ionicons.glyphMap, color: '#E23744', label: 'Zomato' },
   swiggy: { icon: 'fast-food' as keyof typeof Ionicons.glyphMap, color: '#FC8019', label: 'Swiggy' },
   platform: { icon: 'globe' as keyof typeof Ionicons.glyphMap, color: '#8B5CF6', label: 'Platform' },
-  online: { icon: 'globe' as keyof typeof Ionicons.glyphMap, color: '#8B5CF6', label: 'Online' },
+  app: { icon: 'globe' as keyof typeof Ionicons.glyphMap, color: '#8B5CF6', label: 'Online' },
   web: { icon: 'globe' as keyof typeof Ionicons.glyphMap, color: '#8B5CF6', label: 'Web' },
   pos: { icon: 'desktop' as keyof typeof Ionicons.glyphMap, color: '#059669', label: 'POS' },
   manual: { icon: 'create' as keyof typeof Ionicons.glyphMap, color: '#059669', label: 'Manual' },
@@ -85,7 +85,7 @@ const getOrderSourceType = (order: Order): OrderSource => {
   const source = order.order_source?.toLowerCase();
   
   // Online sources: zomato, swiggy, platform, online, web
-  if (source === 'zomato' || source === 'swiggy' || source === 'platform' || source === 'online' || source === 'web') {
+  if (source === 'zomato' || source === 'swiggy' || source === 'platform' || source === 'app' || source === 'web') {
     return 'online';
   }
   
